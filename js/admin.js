@@ -1067,17 +1067,22 @@ window.Admin = (function () {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
 
+    const parsedRewardXp = parseInt(rewardXp, 10);
+    const cleanDesc = (description !== null && description !== undefined && String(description).trim() !== '')
+      ? String(description).trim()
+      : null;
+
     const { data, error } = await db.rpc('upsert_custom_assignment', {
       p_assignment_id: assignmentId || null,
       p_class_id: classId || null,
       p_lesson_id: lessonId || null,
-      p_title: title,
-      p_description: description || null,
-      p_due_date: dueDate,
-      p_reward_xp: parseInt(rewardXp || 30, 10),
+      p_title: (title === null || title === undefined) ? '' : String(title),
+      p_description: cleanDesc,
+      p_due_date: dueDate || null,
+      p_reward_xp: Number.isFinite(parsedRewardXp) ? parsedRewardXp : 30,
       p_is_published: Boolean(isPublished),
-      p_custom_settings: customSettings || {},
-      p_questions: questions || [],
+      p_custom_settings: (customSettings && typeof customSettings === 'object' && !Array.isArray(customSettings)) ? customSettings : {},
+      p_questions: Array.isArray(questions) ? questions : [],
       p_metadata_only: Boolean(metadataOnly)
     });
 
@@ -1090,7 +1095,7 @@ window.Admin = (function () {
     if (!db) throw new Error('Database chưa kết nối');
 
     const { data, error } = await db.rpc('get_custom_assignment_editor', {
-      p_assignment_id: assignmentId
+      p_assignment_id: assignmentId || null
     });
     if (error) throw error;
     return data;
@@ -1101,7 +1106,7 @@ window.Admin = (function () {
     if (!db) throw new Error('Database chưa kết nối');
 
     const { data, error } = await db.rpc('get_vocab_distractor_pool', {
-      p_vocabulary_ids: vocabIds
+      p_vocabulary_ids: Array.isArray(vocabIds) ? vocabIds : []
     });
     if (error) throw error;
     return data;
@@ -1112,7 +1117,7 @@ window.Admin = (function () {
     if (!db) throw new Error('Database chưa kết nối');
 
     const { data, error } = await db.rpc('get_custom_assignment_results_and_stats', {
-      p_assignment_id: assignmentId
+      p_assignment_id: assignmentId || null
     });
     if (error) throw error;
     return data;
@@ -1123,7 +1128,7 @@ window.Admin = (function () {
     if (!db) throw new Error('Database chưa kết nối');
 
     const { data, error } = await db.rpc('get_teacher_attempt_detail', {
-      p_attempt_id: attemptId
+      p_attempt_id: attemptId || null
     });
     if (error) throw error;
     return data;
@@ -1134,8 +1139,8 @@ window.Admin = (function () {
     if (!db) throw new Error('Database chưa kết nối');
 
     const { data, error } = await db.rpc('grade_custom_attempt_answers', {
-      p_attempt_id: attemptId,
-      p_grades: grades || []
+      p_attempt_id: attemptId || null,
+      p_grades: Array.isArray(grades) ? grades : []
     });
     if (error) throw error;
     return data;

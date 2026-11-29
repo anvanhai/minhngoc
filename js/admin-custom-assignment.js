@@ -1358,7 +1358,10 @@ window.AdminCustomAssignment = (function () {
       }
     } catch (err) {
       console.error('Lỗi lưu bài tập tự soạn:', err);
-      showModalAlert(err.message || 'Lỗi khi lưu bài tập tự soạn. Vui lòng thử lại!');
+      const friendly = (shared && typeof shared.formatRpcError === 'function')
+        ? shared.formatRpcError(err, 'Chưa lưu được bài. Vui lòng thử lại!', 'Chưa lưu được bài.')
+        : 'Chưa lưu được bài. Vui lòng thử lại!';
+      showModalAlert(friendly);
     } finally {
       if (draftBtn) {
         draftBtn.disabled = false;
@@ -1650,7 +1653,11 @@ window.AdminCustomAssignment = (function () {
       goToStep(1);
     } catch (err) {
       console.error('Lỗi tải bài tự soạn để sửa:', err);
-      showModalAlert(err.message || 'Không thể tải dữ liệu bài tập tự soạn!');
+      const shared = S();
+      const friendly = (shared && typeof shared.formatRpcError === 'function')
+        ? shared.formatRpcError(err, 'Không thể tải dữ liệu bài tập tự soạn!', 'Chưa mở được bài để sửa.')
+        : 'Không thể tải dữ liệu bài tập tự soạn!';
+      showModalAlert(friendly);
     }
   }
 
@@ -1683,9 +1690,12 @@ window.AdminCustomAssignment = (function () {
         renderOverview();
       } catch (err) {
         console.error('Lỗi tải kết quả bài tự soạn:', err);
+        const friendly = (shared && typeof shared.formatRpcError === 'function')
+          ? shared.formatRpcError(err, 'Không tải được dữ liệu kết quả.', 'Chưa tải được kết quả.')
+          : 'Không tải được dữ liệu kết quả.';
         bodyEl.innerHTML = `
           <div style="text-align: center; padding: 28px; color: var(--danger);">
-            ❌ ${shared.escapeHtml(err.message || 'Không tải được dữ liệu kết quả.')}
+            ❌ ${shared.escapeHtml(friendly)}
             <div style="margin-top: 12px;"><button type="button" class="btn btn-outline btn-sm" id="btn-ca-retry-res">🔄 Thử lại</button></div>
           </div>
         `;
@@ -1921,10 +1931,13 @@ window.AdminCustomAssignment = (function () {
                 al.textContent = '✅ Đã lưu điểm chấm tay và cập nhật tổng điểm học viên thành công!';
               }
             } catch (err) {
+              console.error('Lỗi lưu điểm chấm tay:', err);
               const al = el('ca-manual-grade-alert');
               if (al) {
                 al.className = 'alert alert-danger show';
-                al.textContent = err.message || 'Lỗi lưu điểm chấm tay.';
+                al.textContent = (shared && typeof shared.formatRpcError === 'function')
+                  ? shared.formatRpcError(err, 'Chưa lưu được điểm chấm tay. Vui lòng thử lại!', 'Chưa lưu được điểm.')
+                  : 'Chưa lưu được điểm chấm tay. Vui lòng thử lại!';
               }
               saveBtn.disabled = false;
               saveBtn.textContent = '💾 Lưu điểm chấm tay & cập nhật tổng';
@@ -1932,7 +1945,11 @@ window.AdminCustomAssignment = (function () {
           });
         }
       } catch (err) {
-        bodyEl.innerHTML = `<div style="padding: 24px; color: var(--danger);">❌ ${shared.escapeHtml(err.message || 'Không tải được bài làm học viên.')}</div>`;
+        console.error('Lỗi tải chi tiết bài làm học viên:', err);
+        const friendly = (shared && typeof shared.formatRpcError === 'function')
+          ? shared.formatRpcError(err, 'Không tải được bài làm học viên.')
+          : 'Không tải được bài làm học viên.';
+        bodyEl.innerHTML = `<div style="padding: 24px; color: var(--danger);">❌ ${shared.escapeHtml(friendly)}</div>`;
       }
     }
 
@@ -2214,7 +2231,11 @@ window.AdminCustomAssignment = (function () {
           genState.generatedDrafts = generated.map(q => ({ ...q, _keep: true }));
           renderGeneratedPreviewList();
         } catch (err) {
-          showGenAlert(err.message || 'Lỗi khi lấy từ vựng tạo câu hỏi.');
+          console.error('Lỗi sinh câu hỏi nhanh từ vựng:', err);
+          const friendly = (shared && typeof shared.formatRpcError === 'function')
+            ? shared.formatRpcError(err, 'Chưa sinh được câu hỏi từ kho từ vựng. Vui lòng thử lại!')
+            : 'Chưa sinh được câu hỏi từ kho từ vựng. Vui lòng thử lại!';
+          showGenAlert(friendly);
         } finally {
           btn.disabled = false;
           btn.textContent = '⚡ Sinh câu hỏi xem trước';

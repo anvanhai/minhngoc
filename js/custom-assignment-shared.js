@@ -88,6 +88,42 @@
       .replace(/'/g, '&#39;');
   }
 
+  function formatRpcError(err, fallbackMsg = 'Đã xảy ra lỗi khi kết nối máy chủ. Vui lòng thử lại!', actionPrefix = '') {
+    const raw = (err && (err.message || err.details || err.hint))
+      ? String(err.message || err.details || err.hint)
+      : (err ? String(err) : '');
+    const code = (err && err.code) ? String(err.code) : '';
+    const lower = raw.toLowerCase();
+    const prefix = actionPrefix ? `${actionPrefix.trim()} ` : '';
+
+    if (
+      code === 'PGRST202' ||
+      code === '42883' ||
+      lower.includes('could not find the function') ||
+      lower.includes('in the schema cache')
+    ) {
+      return `${prefix}Hệ thống chưa cập nhật chức năng này, hãy báo quản trị viên chạy cập nhật cơ sở dữ liệu.`;
+    }
+    if (
+      code === '42P01' ||
+      code === '42703' ||
+      (lower.includes('relation') && lower.includes('does not exist')) ||
+      (lower.includes('column') && lower.includes('does not exist'))
+    ) {
+      return `${prefix}Cấu trúc cơ sở dữ liệu cho tính năng này chưa được cập nhật, hãy báo quản trị viên chạy file SQL Migration 34.`;
+    }
+    if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('timeout')) {
+      return `${prefix}Mất kết nối mạng tới máy chủ. Vui lòng kiểm tra kết nối và thử lại.`;
+    }
+    if (lower.includes('jwt expired') || lower.includes('not authenticated') || lower.includes('row-level security')) {
+      return `${prefix}Phiên đăng nhập đã hết hạn hoặc bạn không có quyền thực hiện thao tác này. Vui lòng đăng nhập lại.`;
+    }
+    if (raw && /[^\x00-\x7F]/.test(raw)) {
+      return raw;
+    }
+    return fallbackMsg;
+  }
+
   function toHalfWidth(str) {
     if (str === null || str === undefined) return '';
     return String(str)
@@ -764,6 +800,7 @@
     QUESTION_TYPES,
     safeStr,
     escapeHtml,
+    formatRpcError,
     toHalfWidth,
     normFillBlank,
     normTranslation,

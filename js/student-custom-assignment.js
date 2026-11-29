@@ -671,10 +671,13 @@ window.StudentCustomAssignment = (function () {
         serverChecked[q.id] = res;
         renderFrame();
       } catch (err) {
+        console.error('Lỗi kiểm tra câu hỏi tức thì:', err);
         const al = rootContainer.querySelector('.ca-play-alert');
         if (al) {
           al.className = 'alert alert-danger show ca-play-alert';
-          al.textContent = err.message || 'Không kiểm tra được câu hỏi.';
+          al.textContent = (shared && typeof shared.formatRpcError === 'function')
+            ? shared.formatRpcError(err, 'Không kiểm tra được câu hỏi. Vui lòng thử lại!')
+            : 'Không kiểm tra được câu hỏi. Vui lòng thử lại!';
         }
         btn.disabled = false;
         btn.textContent = '🔍 Kiểm tra câu này';
@@ -779,7 +782,9 @@ window.StudentCustomAssignment = (function () {
         const al = rootContainer.querySelector('.ca-play-alert');
         if (al) {
           al.className = 'alert alert-danger show ca-play-alert';
-          al.textContent = err.message || 'Lỗi kết nối khi nộp bài. Tiến độ nháp của bạn vẫn được giữ — vui lòng thử lại!';
+          al.textContent = (shared && typeof shared.formatRpcError === 'function')
+            ? shared.formatRpcError(err, 'Chưa nộp được bài. Tiến độ nháp của bạn vẫn được giữ — vui lòng thử lại!', 'Chưa nộp được bài.')
+            : 'Chưa nộp được bài. Tiến độ nháp của bạn vẫn được giữ — vui lòng thử lại!';
         }
         if (submitBtn) {
           submitBtn.disabled = false;
@@ -1042,9 +1047,12 @@ window.StudentCustomAssignment = (function () {
     } catch (err) {
       console.error('Lỗi tải bài tập tự soạn:', err);
       if (subEl) subEl.textContent = '';
+      const friendly = (shared && typeof shared.formatRpcError === 'function')
+        ? shared.formatRpcError(err, 'Không thể tải bài tập này.')
+        : 'Không thể tải bài tập này.';
       bodyEl.innerHTML = `
         <div style="text-align: center; padding: 32px; color: var(--danger);">
-          ❌ ${shared.escapeHtml(err.message || 'Không thể tải bài tập này.')}
+          ❌ ${shared.escapeHtml(friendly)}
           <div style="margin-top: 12px;"><button type="button" id="btn-ca-retry-load" class="btn btn-outline btn-sm">🔄 Thử lại</button></div>
         </div>
       `;
@@ -1161,10 +1169,13 @@ window.StudentCustomAssignment = (function () {
             }
           });
         } catch (err) {
+          console.error('Lỗi bắt đầu/khôi phục lượt làm bài:', err);
           const al = el('ca-session-action-alert');
           if (al) {
             al.className = 'alert alert-danger show';
-            al.textContent = err.message || 'Không thể bắt đầu lượt làm bài.';
+            al.textContent = (shared && typeof shared.formatRpcError === 'function')
+              ? shared.formatRpcError(err, 'Không thể bắt đầu lượt làm bài.')
+              : 'Không thể bắt đầu lượt làm bài.';
           }
           startBtn.disabled = false;
           startBtn.textContent = hasDraftInProgress ? `⏩ Tiếp tục làm Lần ${active.attempt_number}` : '▶️ Bắt đầu làm bài';
@@ -1183,7 +1194,11 @@ window.StudentCustomAssignment = (function () {
             onRetry: async () => openAssignmentModal(a.id, { onSubmitted: modalSession.onSubmittedCallback })
           });
         } catch (err) {
-          bodyEl.innerHTML = `<div style="padding: 24px; color: var(--danger);">❌ ${shared.escapeHtml(err.message || 'Không tải được kết quả.')}</div>`;
+          console.error('Lỗi tải kết quả chi tiết:', err);
+          const friendly = (shared && typeof shared.formatRpcError === 'function')
+            ? shared.formatRpcError(err, 'Không tải được kết quả.')
+            : 'Không tải được kết quả.';
+          bodyEl.innerHTML = `<div style="padding: 24px; color: var(--danger);">❌ ${shared.escapeHtml(friendly)}</div>`;
         }
       });
     });
