@@ -110,7 +110,7 @@
       (lower.includes('relation') && lower.includes('does not exist')) ||
       (lower.includes('column') && lower.includes('does not exist'))
     ) {
-      return `${prefix}Cấu trúc cơ sở dữ liệu cho tính năng này chưa được cập nhật, hãy báo quản trị viên chạy file SQL Migration 34.`;
+      return `${prefix}Cấu trúc cơ sở dữ liệu cho tính năng này chưa được cập nhật, hãy báo quản trị viên chạy file SQL Migration 37.`;
     }
     if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('timeout')) {
       return `${prefix}Mất kết nối mạng tới máy chủ. Vui lòng kiểm tra kết nối và thử lại.`;
