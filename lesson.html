@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Học Bài — Minh Ngọc HSK</title>
-  <link rel="stylesheet" href="css/style.css?v=6.0">
+  <link rel="stylesheet" href="css/style.css?v=7.0">
   <script>
     (function(){
       try {
@@ -143,7 +143,7 @@
         <button type="button" class="study-mode-tab" id="tab-btn-flashcard">🗂️ 2. Flashcard</button>
         <button type="button" class="study-mode-tab" id="tab-btn-quiz">📝 3. Kiểm Tra (Quiz)</button>
         <button type="button" class="study-mode-tab" id="tab-btn-slides">📑 4. Slide Bài Giảng</button>
-        <button type="button" class="study-mode-tab" id="tab-btn-assignments">🎯 5. Bài Tập Vận Dụng</button>
+        <button type="button" class="study-mode-tab" id="tab-btn-assignments">🎯 5. Bài Ôn Cuối Bài</button>
       </div>
 
       <div id="lesson-alert" class="alert"></div>
@@ -408,27 +408,27 @@
       </div>
 
       <!-- ================================================================= -->
-      <!-- CHẾ ĐỘ 5: BÀI TẬP VẬN DỤNG CỦA BÀI HỌC                            -->
+      <!-- CHẾ ĐỘ 5: BÀI ÔN CUỐI BÀI HỌC (GIÁO VIÊN SOẠN TRONG GIÁO TRÌNH)   -->
       <!-- ================================================================= -->
       <div id="mode-assignments-container" style="display: none;">
-        <div class="card" style="padding: 24px; border-radius: var(--radius-lg);">
+        <div class="card lr-student-panel-card" style="padding: 24px; border-radius: var(--radius-lg);">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; flex-wrap: wrap; gap: 8px;">
             <div>
-              <h2 style="font-size: 18px; font-weight: 700; color: var(--text-main); margin-bottom: 4px;">
-                🎯 Nhiệm Vụ & Bài Tập Vận Dụng
+              <h2 id="lesson-review-heading" style="font-size: 18px; font-weight: 700; color: var(--text-main); margin-bottom: 4px;">
+                🎯 Bài Ôn Cuối Bài Học
               </h2>
-              <p style="font-size: 13px; color: var(--text-muted); margin: 0;">
-                Hoàn thành các bài tập dưới đây để củng cố kiến thức và nhận thêm điểm XP.
+              <p id="lesson-review-subtitle" style="font-size: 13px; color: var(--text-muted); margin: 0;">
+                Ôn tập củng cố kiến thức của bài học · Tự kiểm tra đáp án ngay · Không giới hạn số lần làm lại.
               </p>
             </div>
             <span id="lesson-assign-counter" class="badge" style="background: var(--bg-subtle); color: var(--primary); font-size: 12px; font-weight: 700; padding: 4px 10px;">
-              Đang tải bài tập...
+              Đang tải...
             </span>
           </div>
 
           <div id="lesson-assignments-list" style="display: flex; flex-direction: column; gap: 12px;">
             <div style="text-align: center; padding: 32px; color: var(--text-muted);">
-              Đang nạp bài tập của bài học...
+              Đang nạp bài ôn cuối bài học...
             </div>
           </div>
         </div>
@@ -601,12 +601,13 @@
   <script src="js/config.js"></script>
   <script src="js/db.js"></script>
   <script src="js/auth.js"></script>
-  <script src="js/xp.js"></script>
-  <script src="js/student.js?v=8.2"></script>
+  <script src="js/xp.js?v=5.0"></script>
+  <script src="js/student.js?v=9.0"></script>
   <script src="js/study-timer.js?v=1.0"></script>
   <script src="js/feedback-popup.js?v=3.0"></script>
+  <script src="js/lesson-review-shared.js?v=1.0"></script>
   <script src="js/custom-assignment-shared.js?v=1.1"></script>
   <script src="js/student-custom-assignment.js?v=1.2"></script>
-  <script src="js/lesson.js?v=7.1"></script>
+  <script src="js/lesson.js?v=8.0"></script>
 </body>
 </html>

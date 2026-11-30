@@ -131,7 +131,7 @@ window.Admin = (function () {
       if (slides && slides.length > 0) {
         slidePaths = slides.map(s => s.file_path).filter(Boolean);
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // 2. Gọi hàm RPC xóa an toàn trong database
     const { data, error } = await db.rpc('admin_delete_curriculum', { p_curriculum_id: id });
@@ -164,18 +164,30 @@ window.Admin = (function () {
           *,
           lesson_vocabularies(count),
           lesson_slides(count),
-          assignments(count)
+          lesson_reviews(id, is_published, total_questions, total_reward_xp)
         `)
         .eq('curriculum_id', curriculumId)
         .order('order_index', { ascending: true });
 
       if (!error && data) {
-        return data.map(l => ({
-          ...l,
-          vocab_count: l.lesson_vocabularies && l.lesson_vocabularies[0] ? l.lesson_vocabularies[0].count : 0,
-          slide_count: l.lesson_slides && l.lesson_slides[0] ? l.lesson_slides[0].count : 0,
-          assignment_count: l.assignments && l.assignments[0] ? l.assignments[0].count : 0
-        }));
+        return data.map(l => {
+          const revRaw = Array.isArray(l.lesson_reviews) ? l.lesson_reviews[0] : l.lesson_reviews;
+          const reviewInfo = revRaw && revRaw.id ? {
+            id: revRaw.id,
+            is_published: Boolean(revRaw.is_published),
+            total_questions: Number(revRaw.total_questions || 0),
+            total_reward_xp: Number(revRaw.total_reward_xp || 0)
+          } : { id: null, is_published: false, total_questions: 0, total_reward_xp: 0 };
+
+          return {
+            ...l,
+            vocab_count: l.lesson_vocabularies && l.lesson_vocabularies[0] ? l.lesson_vocabularies[0].count : 0,
+            slide_count: l.lesson_slides && l.lesson_slides[0] ? l.lesson_slides[0].count : 0,
+            review_info: reviewInfo,
+            review_question_count: reviewInfo.total_questions,
+            assignment_count: 0
+          };
+        });
       }
     } catch (e) {
       console.warn('Query lessons with counts error, falling back:', e);
@@ -193,6 +205,8 @@ window.Admin = (function () {
         ...l,
         vocab_count: l.lesson_vocabularies && l.lesson_vocabularies[0] ? l.lesson_vocabularies[0].count : 0,
         slide_count: 0,
+        review_info: { id: null, is_published: false, total_questions: 0, total_reward_xp: 0 },
+        review_question_count: 0,
         assignment_count: 0
       }));
     }
@@ -290,7 +304,7 @@ window.Admin = (function () {
       if (slides && slides.length > 0) {
         slidePaths = slides.map(s => s.file_path).filter(Boolean);
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // 2. Gọi hàm RPC xóa an toàn trong database
     const { data, error } = await db.rpc('admin_delete_lesson', { p_lesson_id: id });
@@ -830,7 +844,7 @@ window.Admin = (function () {
     try {
       const { count } = await db.from('recording_submissions').select('*', { count: 'exact', head: true }).eq('class_id', classId);
       recCount = count || 0;
-    } catch (e) {}
+    } catch (e) { }
 
     return {
       class_name: cls ? cls.name : '',
@@ -859,7 +873,7 @@ window.Admin = (function () {
       if (recs && recs.length > 0) {
         recordingPaths = recs.map(r => r.audio_url).filter(Boolean);
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // 2. Gọi hàm RPC xóa an toàn trong database
     const { data, error } = await db.rpc('admin_delete_class', { p_class_id: classId });
@@ -2389,6 +2403,96 @@ window.Admin = (function () {
     return data;
   }
 
+  // ===========================================================================
+  // 15. BÀI ÔN CUỐI BÀI HỌC (GẮN TRỰC TIẾP VÀO BÀI HỌC, TÁCH BIỆT ASSIGNMENTS)
+  // ===========================================================================
+  const lessonReviewAudioUrlCache = new Map();
+
+  async function adminGetLessonReview(lessonId) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('admin_get_lesson_review', {
+      p_lesson_id: lessonId
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function adminUpsertLessonReview({
+    lessonId,
+    title = 'Bài ôn cuối bài',
+    description = null,
+    isPublished = false,
+    passScorePercent = 60,
+    questions = []
+  }) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('admin_upsert_lesson_review', {
+      p_lesson_id: lessonId,
+      p_title: title || 'Bài ôn cuối bài',
+      p_description: (description && String(description).trim()) ? String(description).trim() : null,
+      p_is_published: Boolean(isPublished),
+      p_pass_score_percent: Number.isFinite(parseInt(passScorePercent, 10)) ? parseInt(passScorePercent, 10) : 60,
+      p_questions: Array.isArray(questions) ? questions : []
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function uploadLessonReviewAudio(lessonId, file) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    if (!lessonId || !file) throw new Error('Thiếu thông tin bài học hoặc file âm thanh.');
+
+    const fileName = file.name || 'audio.mp3';
+    const ext = (fileName.split('.').pop() || '').toLowerCase();
+    const allowedExt = ['mp3', 'm4a', 'wav', 'ogg', 'webm', 'aac'];
+    if (!allowedExt.includes(ext)) {
+      throw new Error('Chỉ hỗ trợ file âm thanh định dạng MP3, M4A, WAV, OGG, WEBM hoặc AAC.');
+    }
+
+    const maxSize = 15 * 1024 * 1024;
+    if (file.size > maxSize) {
+      throw new Error(`File audio vượt quá giới hạn 15MB (hiện tại: ${(file.size / (1024 * 1024)).toFixed(1)}MB).`);
+    }
+
+    const filePath = `${lessonId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { error: uploadErr } = await db.storage
+      .from('lesson-review-audio')
+      .upload(filePath, file, { cacheControl: '3600', upsert: false });
+
+    if (uploadErr) throw uploadErr;
+    return {
+      path: filePath,
+      fileName,
+      size: file.size
+    };
+  }
+
+  async function deleteLessonReviewAudio(filePath) {
+    const db = getDb();
+    if (!db || !filePath) return false;
+    const { error } = await db.storage.from('lesson-review-audio').remove([filePath]);
+    if (error) throw error;
+    lessonReviewAudioUrlCache.delete(filePath);
+    return true;
+  }
+
+  async function getLessonReviewAudioUrl(pathOrUrl) {
+    const db = getDb();
+    if (!db || !pathOrUrl) return '';
+    if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) return pathOrUrl;
+    if (lessonReviewAudioUrlCache.has(pathOrUrl)) return lessonReviewAudioUrlCache.get(pathOrUrl);
+
+    const { data, error } = await db.storage
+      .from('lesson-review-audio')
+      .createSignedUrl(pathOrUrl, 3600);
+    if (error || !data || !data.signedUrl) return '';
+    lessonReviewAudioUrlCache.set(pathOrUrl, data.signedUrl);
+    return data.signedUrl;
+  }
+
   return {
     // Giáo trình
     getCurriculums,
@@ -2480,6 +2584,12 @@ window.Admin = (function () {
     deleteLessonSlide,
     getLessonSlidesStorageStats,
     getSlideViewUrl,
+    // Bài ôn cuối bài học (Lesson Reviews)
+    adminGetLessonReview,
+    adminUpsertLessonReview,
+    uploadLessonReviewAudio,
+    deleteLessonReviewAudio,
+    getLessonReviewAudioUrl,
     // Tự học (Flashcard lớp)
     getClassSelfStudyDecks,
     upsertSelfStudyDeck,

@@ -230,7 +230,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       switchMode('quiz');
     } else if (initialMode === 'slides') {
       switchMode('slides');
-    } else if (initialMode === 'assignments') {
+    } else if (initialMode === 'assignments' || initialMode === 'review') {
       switchMode('assignments');
     } else {
       switchMode('vocab');
@@ -288,7 +288,6 @@ document.addEventListener('DOMContentLoaded', async function () {
       if (tabBtnAssignments) tabBtnAssignments.classList.add('active');
       if (modeAssignmentsContainer) modeAssignmentsContainer.style.display = 'block';
       loadAndRenderLessonAssignments();
-      if (window.StudyTimer) window.StudyTimer.setActivity(null);
     }
   }
 
@@ -1007,30 +1006,42 @@ document.addEventListener('DOMContentLoaded', async function () {
   let sampleAudioInstance = null;
 
   async function loadAndRenderLessonAssignments() {
+    const shared = window.LessonReviewShared;
+    const esc = (shared && shared.escapeHtml)
+      ? shared.escapeHtml
+      : (s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+    const headingEl = document.getElementById('lesson-review-heading');
+    const subEl = document.getElementById('lesson-review-subtitle');
+
     try {
       if (lessonAssignCounter) lessonAssignCounter.textContent = 'Đang tải...';
       if (lessonAssignmentsList) {
         lessonAssignmentsList.innerHTML = `
           <div style="text-align: center; padding: 32px; color: var(--text-muted);">
-            Đang nạp bài tập của bài học...
+            ⏳ Đang nạp bài ôn cuối bài học...
           </div>
         `;
       }
 
-      const assignments = await window.Student.getLessonAssignments(lessonId, classId);
-      lessonAssignmentsData = assignments || [];
+      const data = await window.Student.getStudentLessonReview(lessonId);
+      const rev = data && data.review ? data.review : null;
+      const questions = (data && Array.isArray(data.questions)) ? data.questions : [];
+      const available = Boolean(data && data.available && rev && questions.length > 0);
 
-      if (!lessonAssignmentsData || lessonAssignmentsData.length === 0) {
-        if (lessonAssignCounter) lessonAssignCounter.textContent = '0 bài tập';
+      if (!available) {
+        if (window.StudyTimer) window.StudyTimer.setActivity(null);
+        if (lessonAssignCounter) lessonAssignCounter.textContent = '0 câu ôn tập';
+        if (headingEl) headingEl.textContent = '🎯 Bài Ôn Cuối Bài Học';
+        if (subEl) subEl.textContent = 'Ôn tập củng cố kiến thức của bài học · Tự kiểm tra đáp án ngay · Không giới hạn số lần làm lại.';
         if (lessonAssignmentsList) {
           lessonAssignmentsList.innerHTML = `
-            <div style="text-align: center; padding: 40px 20px; color: var(--text-muted); background: var(--bg-subtle); border-radius: var(--radius-md);">
-              <div style="font-size: 40px; margin-bottom: 10px;">🎉</div>
+            <div style="text-align: center; padding: 40px 20px; color: var(--text-muted); background: var(--bg-subtle); border-radius: var(--radius-md); border: 1px dashed var(--border-color);">
+              <div style="font-size: 40px; margin-bottom: 10px;">📖</div>
               <div style="font-weight: 700; font-size: 16px; color: var(--text-main); margin-bottom: 6px;">
-                Bài học này chưa có bài tập mở rộng nào
+                Bài học này chưa có bài ôn cuối bài
               </div>
-              <p style="font-size: 13px; margin: 0; line-height: 1.5;">
-                Bạn hãy ôn luyện kỹ phần Từ Mới, Flashcard và vượt qua bài Kiểm Tra Quiz để tích lũy XP nhé!
+              <p style="font-size: 13px; margin: 0; line-height: 1.5; max-width: 440px; margin-inline: auto;">
+                Giáo viên chưa xuất bản câu hỏi ôn tập cho bài học này. Bạn hãy ôn kỹ phần Học Từ, Flashcard, Slide và vượt qua Kiểm Tra (Quiz) nhé!
               </p>
             </div>
           `;
@@ -1038,107 +1049,50 @@ document.addEventListener('DOMContentLoaded', async function () {
         return;
       }
 
-      if (lessonAssignCounter) lessonAssignCounter.textContent = `${lessonAssignmentsData.length} bài tập`;
-      if (window.StudentCustomAssignment && typeof window.StudentCustomAssignment.bindGlobalClose === 'function') {
-        window.StudentCustomAssignment.bindGlobalClose();
+      if (window.StudyTimer) window.StudyTimer.setActivity('lesson_quiz');
+      if (lessonAssignCounter) lessonAssignCounter.textContent = `${questions.length} câu ôn tập`;
+      if (headingEl && rev.title) headingEl.textContent = `🎯 ${rev.title}`;
+      if (subEl) {
+        subEl.textContent = rev.description
+          ? rev.description
+          : 'Ôn tập củng cố kiến thức sau bài học · Tự kiểm tra đáp án ngay · Không giới hạn số lần làm lại.';
       }
-      const esc = (window.CustomAssignmentShared && window.CustomAssignmentShared.escapeHtml)
-        ? window.CustomAssignmentShared.escapeHtml
-        : (s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
 
-      lessonAssignmentsList.innerHTML = lessonAssignmentsData.map(a => {
-        let typeBadge = '';
-        let actionBtnText = 'Làm bài';
-
-        if (a.assignment_type === 'speaking') {
-          typeBadge = '<span class="badge" style="background: #dbeafe; color: #1e40af; font-weight: 700;">🎙️ Bài tập Ghi âm</span>';
-          actionBtnText = (a.userStatus === 'completed' || a.userStatus === 'submitted' || a.userStatus === 'graded')
-            ? '🎧 Xem bài nộp / Ghi âm lại'
-            : '🎙️ Bắt đầu ghi âm';
-        } else if (a.assignment_type === 'listening') {
-          typeBadge = '<span class="badge" style="background: #d1fae5; color: #065f46; font-weight: 700;">🎧 Bài tập Luyện nghe</span>';
-          actionBtnText = a.userStatus === 'completed'
-            ? '🎧 Làm lại bài nghe'
-            : '🎧 Bắt đầu làm bài nghe';
-        } else if (a.assignment_type === 'quiz') {
-          typeBadge = '<span class="badge" style="background: #fef3c7; color: #92400e; font-weight: 700;">📝 Trắc nghiệm Quiz</span>';
-          actionBtnText = '📝 Vào kiểm tra Quiz';
-        } else if (a.assignment_type === 'custom') {
-          typeBadge = '<span class="badge" style="background: rgba(99, 102, 241, 0.18); color: #6366f1; font-weight: 700;">🧩 Bài tập Tự soạn</span>';
-          actionBtnText = (a.userStatus === 'completed' || a.userStatus === 'submitted' || a.userStatus === 'graded')
-            ? '🧩 Xem kết quả / Làm lại'
-            : '🧩 Làm bài ngay';
-        } else {
-          typeBadge = '<span class="badge" style="background: #f3e8ff; color: #6b21a8; font-weight: 700;">📖 Ôn tập Từ vựng</span>';
-          actionBtnText = '📖 Vào học từ vựng';
-        }
-
-        let statusBadge = '<span class="badge" style="background: var(--bg-subtle); color: var(--text-muted);">Chưa làm</span>';
-        if (a.userStatus === 'completed') {
-          statusBadge = '<span class="badge" style="background: #dcfce7; color: #15803d; font-weight: 700;">✅ Đã hoàn thành</span>';
-        } else if (a.userStatus === 'submitted') {
-          statusBadge = '<span class="badge" style="background: #fef3c7; color: #b45309; font-weight: 700;">⏳ Đã nộp / Chờ chấm</span>';
-        } else if (a.userStatus === 'graded') {
-          const score = a.submission ? a.submission.score : '';
-          statusBadge = `<span class="badge" style="background: #e0e7ff; color: #4338ca; font-weight: 700;">⭐ Điểm: ${score}/100</span>`;
-        }
-
-        return `
-          <div class="card" style="padding: 16px; border: 1px solid var(--border-color); border-radius: var(--radius-md); display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;">
-            <div style="flex: 1; min-width: 240px;">
-              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
-                ${typeBadge}
-                ${statusBadge}
-                <span style="font-size: 13px; font-weight: 700; color: #ca8a04;">+${a.reward_xp || 30} XP</span>
-              </div>
-              <h3 style="font-size: 16px; font-weight: 700; color: var(--text-main); margin-bottom: 4px;">
-                ${esc(a.title)}
-              </h3>
-              ${a.description ? `<p style="font-size: 13px; color: var(--text-muted); margin: 0; line-height: 1.4;">${esc(a.description)}</p>` : ''}
-              ${a.submission && a.submission.teacher_comment ? `
-                <div style="margin-top: 8px; background: rgba(59,130,246,0.06); border-left: 3px solid var(--primary); padding: 6px 10px; font-size: 12px; color: var(--text-main); border-radius: 4px;">
-                  💬 <strong>Cô giáo nhận xét:</strong> "${esc(a.submission.teacher_comment)}"
-                </div>
-              ` : ''}
-            </div>
-            <div>
-              <button type="button" class="btn btn-primary btn-sm btn-action-lesson-assign" data-id="${a.id}" data-type="${a.assignment_type}">
-                ${actionBtnText}
-              </button>
+      if (shared && typeof shared.mountLessonReviewPlayer === 'function') {
+        shared.mountLessonReviewPlayer(lessonAssignmentsList, {
+          mode: 'student',
+          lessonId,
+          review: rev,
+          questions,
+          progress: data.progress || null,
+          onCheckQuestion: (qId, resp) => window.Student.checkLessonReviewQuestion(lessonId, qId, resp),
+          onSubmitReview: (answers) => window.Student.submitLessonReview(lessonId, answers),
+          resolveAudioUrl: (path) => window.Student.getLessonReviewAudioUrl(path),
+          onXpAwarded: (res) => {
+            if (res && Number(res.xp_awarded) > 0) {
+              showXpEarnedToast(res.xp_awarded, 'Bài ôn cuối bài');
+            }
+          }
+        });
+      }
+    } catch (err) {
+      console.error('Lỗi nạp bài ôn cuối bài:', err);
+      if (window.StudyTimer) window.StudyTimer.setActivity(null);
+      if (lessonAssignCounter) lessonAssignCounter.textContent = '0 câu ôn tập';
+      const errMsg = (shared && typeof shared.formatRpcError === 'function')
+        ? shared.formatRpcError(err, 'Không tải được bài ôn cuối bài.')
+        : formatLessonDbError(err, 'Không tải được bài ôn cuối bài.');
+      if (lessonAssignmentsList) {
+        lessonAssignmentsList.innerHTML = `
+          <div style="text-align: center; color: var(--danger); padding: 24px; background: var(--danger-bg); border: 1px solid var(--danger-border); border-radius: var(--radius-sm);">
+            ❌ ${esc(errMsg)}
+            <div style="margin-top: 12px;">
+              <button type="button" id="btn-retry-load-lesson-review" class="btn btn-outline btn-sm">🔄 Thử lại</button>
             </div>
           </div>
         `;
-      }).join('');
-
-      document.querySelectorAll('.btn-action-lesson-assign').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const aId = btn.getAttribute('data-id');
-          const type = btn.getAttribute('data-type');
-          const assign = lessonAssignmentsData.find(x => x.id === aId);
-          if (!assign) return;
-
-          if (type === 'custom' && window.StudentCustomAssignment) {
-            window.StudentCustomAssignment.openAssignmentModal(assign.id, {
-              onSubmitted: async () => {
-                await loadLessonAssignments();
-              }
-            });
-          } else if (type === 'speaking') {
-            openSpeakingModal(assign);
-          } else if (type === 'listening') {
-            openListeningModal(assign);
-          } else if (type === 'quiz') {
-            switchMode('quiz');
-          } else {
-            switchMode('vocab');
-          }
-        });
-      });
-
-    } catch (err) {
-      console.error('Lỗi nạp bài tập bài học:', err);
-      if (lessonAssignmentsList) {
-        lessonAssignmentsList.innerHTML = `<div style="text-align: center; color: var(--danger); padding: 20px;">Lỗi tải bài tập: ${err.message}</div>`;
+        const retryBtn = document.getElementById('btn-retry-load-lesson-review');
+        if (retryBtn) retryBtn.addEventListener('click', loadAndRenderLessonAssignments);
       }
     }
   }

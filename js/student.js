@@ -1025,6 +1025,58 @@ window.Student = (function () {
     return data;
   }
 
+  // ===========================================================================
+  // BÀI ÔN CUỐI BÀI HỌC (TAB 5 - TÁCH BIỆT HOÀN TOÀN KHỎI ASSIGNMENTS)
+  // ===========================================================================
+  const studentReviewAudioCache = new Map();
+
+  async function getStudentLessonReview(lessonId) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('get_student_lesson_review', {
+      p_lesson_id: lessonId
+    });
+    if (error) throw error;
+    return data || { available: false, review: null, questions: [], progress: null };
+  }
+
+  async function checkLessonReviewQuestion(lessonId, questionId, response = {}) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('check_lesson_review_question', {
+      p_lesson_id: lessonId,
+      p_question_id: questionId,
+      p_response: response || {}
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function submitLessonReview(lessonId, answers = {}) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('submit_lesson_review', {
+      p_lesson_id: lessonId,
+      p_answers: answers || {}
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function getLessonReviewAudioUrl(pathOrUrl) {
+    const db = getDb();
+    if (!db || !pathOrUrl) return '';
+    if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) return pathOrUrl;
+    if (studentReviewAudioCache.has(pathOrUrl)) return studentReviewAudioCache.get(pathOrUrl);
+
+    const { data, error } = await db.storage
+      .from('lesson-review-audio')
+      .createSignedUrl(pathOrUrl, 3600);
+    if (error || !data || !data.signedUrl) return '';
+    studentReviewAudioCache.set(pathOrUrl, data.signedUrl);
+    return data.signedUrl;
+  }
+
   return {
     getActiveClass,
     getCurriculumRoadmap,
@@ -1069,6 +1121,11 @@ window.Student = (function () {
     logStudyTime,
     getStudentStudyTimeSummary,
     dismissWeeklyStudyRecap,
+    // Bài ôn cuối bài học (Tab 5)
+    getStudentLessonReview,
+    checkLessonReviewQuestion,
+    submitLessonReview,
+    getLessonReviewAudioUrl,
     updateNavbarDueBadge,
     initReviewNavAndReminder
   };
