@@ -88,11 +88,23 @@
       .replace(/'/g, '&#39;');
   }
 
+  function logRpcError(context, err) {
+    const e = err && typeof err === 'object' ? err : { message: err ? String(err) : 'Unknown error' };
+    console.error(`[CustomAssignment] ${context || 'Lỗi RPC'}:`, {
+      message: e.message || null,
+      code: e.code || null,
+      details: e.details || null,
+      hint: e.hint || null,
+      status: e.status ?? e.statusCode ?? null,
+      error: err
+    });
+  }
+
   function formatRpcError(err, fallbackMsg = 'Đã xảy ra lỗi khi kết nối máy chủ. Vui lòng thử lại!', actionPrefix = '') {
     const raw = (err && (err.message || err.details || err.hint))
       ? String(err.message || err.details || err.hint)
       : (err ? String(err) : '');
-    const code = (err && err.code) ? String(err.code) : '';
+    const code = (err && err.code) ? String(err.code).trim() : '';
     const lower = raw.toLowerCase();
     const prefix = actionPrefix ? `${actionPrefix.trim()} ` : '';
 
@@ -102,7 +114,7 @@
       lower.includes('could not find the function') ||
       lower.includes('in the schema cache')
     ) {
-      return `${prefix}Hệ thống chưa cập nhật chức năng này, hãy báo quản trị viên chạy cập nhật cơ sở dữ liệu.`;
+      return `${prefix}Lỗi SQL/DB (${code || 'SCHEMA'}): Hệ thống chưa cập nhật hàm xử lý trên cơ sở dữ liệu, hãy chạy Migration SQL mới nhất và tải lại schema.`;
     }
     if (
       code === '42P01' ||
@@ -110,16 +122,39 @@
       (lower.includes('relation') && lower.includes('does not exist')) ||
       (lower.includes('column') && lower.includes('does not exist'))
     ) {
-      return `${prefix}Cấu trúc cơ sở dữ liệu cho tính năng này chưa được cập nhật, hãy báo quản trị viên chạy file SQL Migration 37.`;
+      return `${prefix}Lỗi SQL/DB (${code || 'SCHEMA'}): Cấu trúc bảng/cột trên cơ sở dữ liệu chưa đồng bộ, hãy chạy lại Migration SQL.`;
     }
-    if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('timeout')) {
-      return `${prefix}Mất kết nối mạng tới máy chủ. Vui lòng kiểm tra kết nối và thử lại.`;
+    if (
+      lower.includes('failed to fetch') ||
+      lower.includes('networkerror') ||
+      lower.includes('network request failed') ||
+      lower.includes('load failed') ||
+      lower.includes('network') ||
+      lower.includes('timeout') ||
+      lower.includes('internet_disconnected')
+    ) {
+      return `${prefix}Lỗi kết nối: Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng và thử lại.`;
     }
-    if (lower.includes('jwt expired') || lower.includes('not authenticated') || lower.includes('row-level security')) {
-      return `${prefix}Phiên đăng nhập đã hết hạn hoặc bạn không có quyền thực hiện thao tác này. Vui lòng đăng nhập lại.`;
+    if (
+      code === '42501' ||
+      code === 'PGRST301' ||
+      code === 'PGRST302' ||
+      lower.includes('jwt expired') ||
+      lower.includes('not authenticated') ||
+      lower.includes('row-level security') ||
+      lower.includes('permission denied') ||
+      lower.includes('insufficient_privilege')
+    ) {
+      return `${prefix}Lỗi quyền truy cập: Phiên đăng nhập đã hết hạn hoặc bạn không có quyền xem dữ liệu lớp này. Vui lòng đăng nhập lại.`;
     }
     if (raw && /[^\x00-\x7F]/.test(raw)) {
+      if (lower.includes('không có quyền') || lower.includes('chưa đăng nhập') || lower.includes('phụ trách')) {
+        return `Lỗi quyền truy cập: ${raw}`;
+      }
       return raw;
+    }
+    if (code) {
+      return `${prefix}Lỗi SQL/DB (mã ${code}): ${raw || 'Truy vấn cơ sở dữ liệu gặp sự cố.'}`;
     }
     return fallbackMsg;
   }
@@ -800,6 +835,7 @@
     QUESTION_TYPES,
     safeStr,
     escapeHtml,
+    logRpcError,
     formatRpcError,
     toHalfWidth,
     normFillBlank,

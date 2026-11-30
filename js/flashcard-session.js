@@ -66,6 +66,16 @@ window.FlashcardSession = (function () {
     let isFlipped = false;
     let isSubmitting = false;
     let destroyed = false;
+    let resetToken = 0;
+    let resetRafId = null;
+
+    function cancelPendingReset() {
+      resetToken++;
+      if (resetRafId !== null) {
+        cancelAnimationFrame(resetRafId);
+        resetRafId = null;
+      }
+    }
 
     // Theo dõi kết quả theo từng thẻ duy nhất trong phiên (dùng đánh giá đầu tiên để tổng kết trung thực)
     const firstOutcomeByKey = new Map();
@@ -130,11 +140,18 @@ window.FlashcardSession = (function () {
       }
 
       const card = queue[currentIdx];
+      cancelPendingReset();
       isFlipped = false;
-      if (flashcardCard) flashcardCard.classList.remove('flipped');
+      if (flashcardCard) {
+        flashcardCard.classList.add('no-transition', 'is-resetting-front');
+        flashcardCard.classList.remove('flipped');
+      }
       if (fcFlipPrompt) fcFlipPrompt.style.display = 'block';
       if (fcSrsActions) fcSrsActions.style.display = 'none';
       setActionButtonsDisabled(false);
+      if (flashcardCard) {
+        void flashcardCard.offsetWidth;
+      }
 
       if (counterEl) {
         counterEl.textContent = `${currentIdx + 1}/${queue.length}`;
@@ -237,6 +254,18 @@ window.FlashcardSession = (function () {
         }
       }
 
+      const token = resetToken;
+      if (flashcardCard) {
+        resetRafId = requestAnimationFrame(() => {
+          if (token !== resetToken || destroyed) return;
+          resetRafId = requestAnimationFrame(() => {
+            resetRafId = null;
+            if (token !== resetToken || destroyed || !flashcardCard) return;
+            flashcardCard.classList.remove('no-transition', 'is-resetting-front');
+          });
+        });
+      }
+
       if (hanzi && window.XP && typeof window.XP.speakChinese === 'function') {
         window.XP.speakChinese(hanzi);
       }
@@ -244,6 +273,11 @@ window.FlashcardSession = (function () {
 
     function flipCard() {
       if (isSubmitting || currentIdx >= queue.length) return;
+      cancelPendingReset();
+      if (flashcardCard && (flashcardCard.classList.contains('no-transition') || flashcardCard.classList.contains('is-resetting-front'))) {
+        flashcardCard.classList.remove('no-transition', 'is-resetting-front');
+        void flashcardCard.offsetWidth;
+      }
       isFlipped = !isFlipped;
       if (isFlipped) {
         if (flashcardCard) flashcardCard.classList.add('flipped');
@@ -525,7 +559,11 @@ window.FlashcardSession = (function () {
     return {
       destroy() {
         destroyed = true;
-        if (flashcardCard) flashcardCard.removeEventListener('click', onCardClick);
+        cancelPendingReset();
+        if (flashcardCard) {
+          flashcardCard.classList.remove('no-transition', 'is-resetting-front');
+          flashcardCard.removeEventListener('click', onCardClick);
+        }
         if (btnFlipCard) btnFlipCard.removeEventListener('click', onFlipClick);
         if (btnFcSpeak) btnFcSpeak.removeEventListener('click', onSpeakClick);
         if (fcSrsActions) fcSrsActions.removeEventListener('click', onSrsClick);

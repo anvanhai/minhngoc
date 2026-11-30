@@ -1259,6 +1259,15 @@ textarea.form-control {
   transform: rotateY(180deg);
 }
 
+.flashcard-wrapper.no-transition .flashcard-inner {
+  transition: none !important;
+}
+
+.flashcard-wrapper.is-resetting-front .flashcard-back {
+  visibility: hidden !important;
+  opacity: 0 !important;
+}
+
 .flashcard-face {
   position: absolute;
   width: 100%;

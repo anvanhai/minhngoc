@@ -446,6 +446,24 @@ document.addEventListener('DOMContentLoaded', async function () {
   // CHẾ ĐỘ 2: LUYỆN FLASHCARD (SPACED REPETITION - SRS)
   // ===========================================================================
   let isCardFlipped = false;
+  let fcResetToken = 0;
+  let fcResetRafId = null;
+
+  function cancelPendingFlashcardReset() {
+    fcResetToken++;
+    if (fcResetRafId !== null) {
+      cancelAnimationFrame(fcResetRafId);
+      fcResetRafId = null;
+    }
+  }
+
+  function setLessonSrsButtonsDisabled(disabled) {
+    if (!fcSrsActions) return;
+    fcSrsActions.querySelectorAll('.btn-srs').forEach(btn => {
+      btn.disabled = disabled;
+      btn.style.opacity = disabled ? '0.6' : '1';
+    });
+  }
 
   function renderFlashcard() {
     if (!words || words.length === 0) return;
@@ -453,10 +471,18 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     lessonWordCounter.textContent = `Thẻ ${currentFcIndex + 1} / ${words.length}`;
 
+    // Tắt transition & ẩn mặt sau tạm thời trước khi úp thẻ về mặt trước,
+    // tránh lộ đáp án của từ mới trong lúc animation rotateY(180deg -> 0deg) chạy.
+    cancelPendingFlashcardReset();
     isCardFlipped = false;
+    flashcardCard.classList.add('no-transition', 'is-resetting-front');
     flashcardCard.classList.remove('flipped');
     fcFlipPrompt.style.display = 'block';
     fcSrsActions.style.display = 'none';
+    setLessonSrsButtonsDisabled(false);
+
+    // Ép reflow để trình duyệt chốt ngay trạng thái úp mặt trước (0deg) trước khi đổi chữ
+    void flashcardCard.offsetWidth;
 
     fcFrontHanzi.textContent = w.hanzi;
     fcBackPinyin.textContent = w.pinyin;
@@ -466,13 +492,32 @@ document.addEventListener('DOMContentLoaded', async function () {
       fcBackExample.style.display = 'block';
       fcBackExample.innerHTML = `<strong>${w.example_hanzi}</strong><br><span style="color: var(--text-muted);">${w.example_vi || ''}</span>`;
     } else {
+      fcBackExample.innerHTML = '';
       fcBackExample.style.display = 'none';
     }
+
+    const token = fcResetToken;
+    fcResetRafId = requestAnimationFrame(() => {
+      if (token !== fcResetToken) return;
+      fcResetRafId = requestAnimationFrame(() => {
+        fcResetRafId = null;
+        if (token !== fcResetToken || !flashcardCard) return;
+        flashcardCard.classList.remove('no-transition', 'is-resetting-front');
+      });
+    });
 
     window.XP.speakChinese(w.hanzi);
   }
 
   function flipFlashcard() {
+    if (isSavingFlashcard || !words || words.length === 0) return;
+
+    cancelPendingFlashcardReset();
+    if (flashcardCard.classList.contains('no-transition') || flashcardCard.classList.contains('is-resetting-front')) {
+      flashcardCard.classList.remove('no-transition', 'is-resetting-front');
+      void flashcardCard.offsetWidth;
+    }
+
     isCardFlipped = !isCardFlipped;
     if (isCardFlipped) {
       flashcardCard.classList.add('flipped');
@@ -488,7 +533,10 @@ document.addEventListener('DOMContentLoaded', async function () {
   }
 
   flashcardCard.addEventListener('click', flipFlashcard);
-  btnFlipCard.addEventListener('click', flipFlashcard);
+  btnFlipCard.addEventListener('click', (e) => {
+    e.stopPropagation();
+    flipFlashcard();
+  });
 
   btnFcSpeak.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -501,6 +549,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   async function handleFlashcardSrsAction(srsLevel) {
     if (isSavingFlashcard) return;
     isSavingFlashcard = true;
+    setLessonSrsButtonsDisabled(true);
 
     const w = words[currentFcIndex];
     try {
@@ -582,6 +631,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       );
     } finally {
       isSavingFlashcard = false;
+      setLessonSrsButtonsDisabled(false);
     }
   }
 

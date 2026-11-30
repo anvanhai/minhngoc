@@ -1685,17 +1685,26 @@ window.AdminCustomAssignment = (function () {
     let searchTerm = '';
 
     async function fetchAndRender() {
+      bodyEl.innerHTML = '<div style="text-align: center; padding: 36px; color: var(--text-muted);">⏳ Đang tải bảng điểm & thống kê...</div>';
       try {
         statsData = await window.Admin.getCustomAssignmentResultsAndStats(assignId);
+        if (!statsData || typeof statsData !== 'object') {
+          throw new Error('Dữ liệu kết quả trả về không hợp lệ.');
+        }
         renderOverview();
       } catch (err) {
-        console.error('Lỗi tải kết quả bài tự soạn:', err);
+        if (shared && typeof shared.logRpcError === 'function') {
+          shared.logRpcError('Tải kết quả bài tự soạn', err);
+        } else {
+          console.error('Lỗi tải kết quả bài tự soạn:', err);
+        }
         const friendly = (shared && typeof shared.formatRpcError === 'function')
           ? shared.formatRpcError(err, 'Không tải được dữ liệu kết quả.', 'Chưa tải được kết quả.')
           : 'Không tải được dữ liệu kết quả.';
         bodyEl.innerHTML = `
           <div style="text-align: center; padding: 28px; color: var(--danger);">
-            ❌ ${shared.escapeHtml(friendly)}
+            <div style="font-weight: 600; line-height: 1.5;">❌ ${shared.escapeHtml(friendly)}</div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">Mở Console (F12) để xem chi tiết kỹ thuật nếu cần hỗ trợ.</div>
             <div style="margin-top: 12px;"><button type="button" class="btn btn-outline btn-sm" id="btn-ca-retry-res">🔄 Thử lại</button></div>
           </div>
         `;
@@ -1705,22 +1714,27 @@ window.AdminCustomAssignment = (function () {
     }
 
     function renderOverview() {
-      if (!statsData) return;
-      const students = Array.isArray(statsData.students) ? statsData.students : [];
-      const qStats = Array.isArray(statsData.question_stats) ? statsData.question_stats : [];
-      const passPct = (statsData.assignment && statsData.assignment.pass_score_percent) || 60;
+      if (!statsData || typeof statsData !== 'object') return;
+      const students = Array.isArray(statsData.students) ? statsData.students.filter(s => s && typeof s === 'object') : [];
+      const qStats = Array.isArray(statsData.question_stats) ? statsData.question_stats.filter(q => q && typeof q === 'object') : [];
+      const passPct = (statsData.assignment && Number.isFinite(Number(statsData.assignment.pass_score_percent)))
+        ? Number(statsData.assignment.pass_score_percent)
+        : 60;
 
-      const submittedStudents = students.filter(s => s.attempts_used > 0);
-      const pendingManualCount = students.filter(s => s.needs_manual_grading).length;
-      const avgScore = submittedStudents.length > 0
-        ? Math.round(submittedStudents.reduce((acc, s) => acc + Number(s.best_score_percent || 0), 0) / submittedStudents.length)
+      const submittedStudents = students.filter(s => Number(s.attempts_used || 0) > 0);
+      const pendingManualCount = students.filter(s => Boolean(s.needs_manual_grading)).length;
+      const validScores = submittedStudents
+        .map(s => Number(s.best_score_percent))
+        .filter(n => Number.isFinite(n));
+      const avgScore = validScores.length > 0
+        ? Math.round(validScores.reduce((acc, n) => acc + n, 0) / validScores.length)
         : 0;
 
       // Tìm câu khó nhất (tỷ lệ đúng thấp nhất trong các câu đã có người trả lời)
-      const answeredQs = qStats.filter(q => q.correct_rate !== null && q.correct_rate !== undefined);
+      const answeredQs = qStats.filter(q => q.correct_rate !== null && q.correct_rate !== undefined && Number.isFinite(Number(q.correct_rate)));
       let hardestId = null;
       if (answeredQs.length > 0) {
-        const sortedHard = [...answeredQs].sort((a, b) => a.correct_rate - b.correct_rate);
+        const sortedHard = [...answeredQs].sort((a, b) => Number(a.correct_rate) - Number(b.correct_rate));
         hardestId = sortedHard[0].question_id;
       }
 
@@ -1730,6 +1744,12 @@ window.AdminCustomAssignment = (function () {
         return shared.safeStr(s.display_name).toLowerCase().includes(q)
           || shared.safeStr(s.username).toLowerCase().includes(q);
       });
+
+      const noSubmissionsBanner = submittedStudents.length === 0
+        ? `<div style="padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px dashed var(--border-color); color: var(--text-muted); font-size: 13px; margin-bottom: 12px; text-align: center;">
+             📭 Chưa có học viên nào nộp bài.
+           </div>`
+        : '';
 
       bodyEl.innerHTML = `
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px;">
@@ -1744,91 +1764,114 @@ window.AdminCustomAssignment = (function () {
             <button type="button" class="btn btn-sm ${activeTab === 'students' ? 'btn-primary' : 'btn-outline'} ca-res-tab" data-tab="students">👥 Bảng điểm học viên (${students.length})</button>
             <button type="button" class="btn btn-sm ${activeTab === 'questions' ? 'btn-primary' : 'btn-outline'} ca-res-tab" data-tab="questions">📊 Thống kê từng câu (${qStats.length})</button>
           </div>
-          ${activeTab === 'students' ? `<input type="text" id="ca-res-search" class="form-control" value="${shared.escapeHtml(searchTerm)}" placeholder="🔍 Tìm tên hoặc @username..." style="max-width: 240px; height: 34px; font-size: 13px;">` : ''}
+          ${activeTab === 'students' && students.length > 0 ? `<input type="text" id="ca-res-search" class="form-control" value="${shared.escapeHtml(searchTerm)}" placeholder="🔍 Tìm tên hoặc @username..." style="max-width: 240px; height: 34px; font-size: 13px;">` : ''}
         </div>
 
         ${activeTab === 'students' ? `
-          <div class="table-responsive">
-            <table class="data-table" style="font-size: 13px;">
-              <thead>
-                <tr>
-                  <th>Học viên</th>
-                  <th>Trạng thái</th>
-                  <th>Số lượt</th>
-                  <th>Điểm cao nhất</th>
-                  <th>Nộp gần nhất</th>
-                  <th style="text-align: right;">Chi tiết / Chấm tay</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${filteredStudents.length === 0 ? '<tr><td colspan="6" style="text-align: center; padding: 24px; color: var(--text-muted);">Không có học viên phù hợp.</td></tr>' : filteredStudents.map(st => {
-                  const name = shared.safeStr(st.display_name, 'Học viên');
-                  const uname = shared.safeStr(st.username, '');
-                  let badge = '<span class="badge-status" style="background: rgba(148,163,184,0.2); color: var(--text-muted);">⚪ Chưa làm</span>';
-                  if (st.status === 'pending_manual') badge = '<span class="badge-status badge-paused">🟡 Chờ chấm câu dịch</span>';
-                  else if (st.status === 'passed') badge = '<span class="badge-status badge-ongoing">🟢 Đạt</span>';
-                  else if (st.status === 'failed_attempt') badge = '<span class="badge-status" style="background: rgba(251,191,36,0.18); color: var(--warning);">🟠 Chưa đạt ngưỡng</span>';
+          ${noSubmissionsBanner}
+          ${students.length === 0 ? '' : `
+            <div class="table-responsive">
+              <table class="data-table" style="font-size: 13px;">
+                <thead>
+                  <tr>
+                    <th>Học viên</th>
+                    <th>Trạng thái</th>
+                    <th>Số lượt</th>
+                    <th>Điểm cao nhất</th>
+                    <th>Nộp gần nhất</th>
+                    <th style="text-align: right;">Chi tiết / Chấm tay</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredStudents.length === 0 ? '<tr><td colspan="6" style="text-align: center; padding: 24px; color: var(--text-muted);">Không có học viên phù hợp.</td></tr>' : filteredStudents.map(st => {
+                    try {
+                      const name = shared.safeStr(st.display_name, 'Học viên');
+                      const uname = shared.safeStr(st.username, '');
+                      const attemptsUsed = Number(st.attempts_used || 0);
+                      let badge = '<span class="badge-status" style="background: rgba(148,163,184,0.2); color: var(--text-muted);">⚪ Chưa làm</span>';
+                      if (st.status === 'pending_manual') badge = '<span class="badge-status badge-paused">🟡 Chờ chấm câu dịch</span>';
+                      else if (st.status === 'passed') badge = '<span class="badge-status badge-ongoing">🟢 Đạt</span>';
+                      else if (st.status === 'failed_attempt') badge = '<span class="badge-status" style="background: rgba(251,191,36,0.18); color: var(--warning);">🟠 Chưa đạt ngưỡng</span>';
 
-                  const scoreCell = st.attempts_used > 0
-                    ? `<strong>${st.best_score_percent}/100</strong> <span style="font-size: 11.5px; color: var(--text-muted);">(${st.best_total_score}/${st.best_max_score}đ)</span>`
-                    : '<span style="color: var(--text-muted);">—</span>';
+                      const hasValidPct = st.best_score_percent !== null && st.best_score_percent !== undefined && Number.isFinite(Number(st.best_score_percent));
+                      const scoreCell = attemptsUsed > 0 && hasValidPct
+                        ? `<strong>${Number(st.best_score_percent)}/100</strong> <span style="font-size: 11.5px; color: var(--text-muted);">(${st.best_total_score ?? 0}/${st.best_max_score ?? 0}đ)</span>`
+                        : (attemptsUsed > 0 ? '<span style="color: var(--danger);">Dữ liệu lỗi</span>' : '<span style="color: var(--text-muted);">—</span>');
 
-                  const submittedTime = st.last_submitted_at
-                    ? new Date(st.last_submitted_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
-                    : '—';
+                      let submittedTime = '—';
+                      if (st.last_submitted_at) {
+                        const d = new Date(st.last_submitted_at);
+                        if (!Number.isNaN(d.getTime())) {
+                          submittedTime = d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+                        }
+                      }
 
-                  return `
-                    <tr>
-                      <td>
-                        <div style="font-weight: 700; color: var(--text-main);">${shared.escapeHtml(name)}</div>
-                        ${uname ? `<div style="font-size: 11.5px; color: var(--text-muted);">@${shared.escapeHtml(uname)}</div>` : ''}
-                      </td>
-                      <td>${badge}</td>
-                      <td>${st.attempts_used}</td>
-                      <td>${scoreCell}</td>
-                      <td style="font-size: 12px; color: var(--text-muted);">${shared.escapeHtml(submittedTime)}</td>
-                      <td style="text-align: right;">
-                        ${st.best_attempt_id ? `
-                          <button type="button" class="btn btn-sm ${st.needs_manual_grading ? 'btn-primary' : 'btn-outline'} ca-btn-open-attempt" data-attempt-id="${shared.escapeHtml(st.best_attempt_id)}">
-                            ${st.needs_manual_grading ? '✍️ Chấm tay' : '🔍 Xem bài làm'}
-                          </button>
-                        ` : '<span style="font-size: 12px; color: var(--text-light);">—</span>'}
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
+                      return `
+                        <tr>
+                          <td>
+                            <div style="font-weight: 700; color: var(--text-main);">${shared.escapeHtml(name)}</div>
+                            ${uname ? `<div style="font-size: 11.5px; color: var(--text-muted);">@${shared.escapeHtml(uname)}</div>` : ''}
+                          </td>
+                          <td>${badge}</td>
+                          <td>${attemptsUsed}</td>
+                          <td>${scoreCell}</td>
+                          <td style="font-size: 12px; color: var(--text-muted);">${shared.escapeHtml(submittedTime)}</td>
+                          <td style="text-align: right;">
+                            ${st.best_attempt_id ? `
+                              <button type="button" class="btn btn-sm ${st.needs_manual_grading ? 'btn-primary' : 'btn-outline'} ca-btn-open-attempt" data-attempt-id="${shared.escapeHtml(st.best_attempt_id)}">
+                                ${st.needs_manual_grading ? '✍️ Chấm tay' : '🔍 Xem bài làm'}
+                              </button>
+                            ` : '<span style="font-size: 12px; color: var(--text-light);">—</span>'}
+                          </td>
+                        </tr>
+                      `;
+                    } catch (rowErr) {
+                      console.warn('Lỗi render dòng học viên:', rowErr, st);
+                      return '<tr><td colspan="6" style="color: var(--danger); font-size: 12.5px;">⚠️ Dữ liệu bài nộp của học viên này bị lỗi.</td></tr>';
+                    }
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
         ` : `
           <div style="display: flex; flex-direction: column; gap: 10px;">
-            ${qStats.map(qs => {
-              const isHardest = qs.question_id === hardestId && qs.correct_rate !== null && qs.correct_rate < 100;
-              const tMeta = shared.QUESTION_TYPES[qs.question_type] || { icon: '❓', shortLabel: qs.question_type };
-              const rateColor = qs.correct_rate === null ? 'var(--text-muted)' : (qs.correct_rate >= 70 ? 'var(--success)' : (qs.correct_rate >= 40 ? 'var(--warning)' : 'var(--danger)'));
-              return `
-                <div style="border: 1px solid ${isHardest ? 'var(--danger-border)' : 'var(--border-color)'}; border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
-                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap;">
-                    <div style="flex: 1; min-width: 220px;">
-                      <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px;">
-                        <span class="ca-q-badge">${tMeta.icon} Câu ${qs.question_order}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
-                        ${isHardest ? '<span class="import-badge-pill is-warn">🔥 Câu khó nhất</span>' : ''}
-                        ${qs.pending_manual_count > 0 ? `<span class="import-badge-pill is-warn">⏳ ${qs.pending_manual_count} bài chờ chấm</span>` : ''}
-                      </div>
-                      <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main);">${shared.escapeHtml(qs.prompt_text)}</div>
-                      ${qs.top_wrong_option && qs.top_wrong_option.option_text ? `
-                        <div style="font-size: 12px; color: var(--danger); margin-top: 4px;">
-                          ❌ Đáp án sai được chọn nhiều nhất: <strong>"${shared.escapeHtml(qs.top_wrong_option.option_text)}"</strong> (${qs.top_wrong_option.pick_count} lượt)
+            ${qStats.length === 0 ? '<div style="text-align: center; padding: 28px; color: var(--text-muted);">Bài tập này chưa có câu hỏi nào.</div>' : qStats.map(qs => {
+              try {
+                const rateNum = (qs.correct_rate !== null && qs.correct_rate !== undefined && Number.isFinite(Number(qs.correct_rate)))
+                  ? Number(qs.correct_rate)
+                  : null;
+                const isHardest = qs.question_id === hardestId && rateNum !== null && rateNum < 100;
+                const tMeta = shared.QUESTION_TYPES[qs.question_type] || { icon: '❓', shortLabel: shared.safeStr(qs.question_type, 'Câu hỏi') };
+                const rateColor = rateNum === null ? 'var(--text-muted)' : (rateNum >= 70 ? 'var(--success)' : (rateNum >= 40 ? 'var(--warning)' : 'var(--danger)'));
+                const topWrong = (qs.top_wrong_option && typeof qs.top_wrong_option === 'object') ? qs.top_wrong_option : null;
+                return `
+                  <div style="border: 1px solid ${isHardest ? 'var(--danger-border)' : 'var(--border-color)'}; border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap;">
+                      <div style="flex: 1; min-width: 220px;">
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px;">
+                          <span class="ca-q-badge">${tMeta.icon} Câu ${qs.question_order ?? '?'}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
+                          ${isHardest ? '<span class="import-badge-pill is-warn">🔥 Câu khó nhất</span>' : ''}
+                          ${Number(qs.pending_manual_count || 0) > 0 ? `<span class="import-badge-pill is-warn">⏳ ${Number(qs.pending_manual_count)} bài chờ chấm</span>` : ''}
                         </div>
-                      ` : ''}
-                    </div>
-                    <div style="text-align: right; min-width: 110px;">
-                      <div style="font-size: 20px; font-weight: 800; color: ${rateColor};">${qs.correct_rate !== null ? qs.correct_rate + '%' : '—'}</div>
-                      <div style="font-size: 11.5px; color: var(--text-muted);">${qs.correct_count} đúng / ${qs.total_responses} lượt</div>
+                        <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main);">${shared.escapeHtml(shared.safeStr(qs.prompt_text, '(Không có nội dung câu hỏi)'))}</div>
+                        ${topWrong && topWrong.option_text ? `
+                          <div style="font-size: 12px; color: var(--danger); margin-top: 4px;">
+                            ❌ Đáp án sai được chọn nhiều nhất: <strong>"${shared.escapeHtml(topWrong.option_text)}"</strong> (${Number(topWrong.pick_count || 0)} lượt)
+                          </div>
+                        ` : ''}
+                      </div>
+                      <div style="text-align: right; min-width: 110px;">
+                        <div style="font-size: 20px; font-weight: 800; color: ${rateColor};">${rateNum !== null ? rateNum + '%' : '—'}</div>
+                        <div style="font-size: 11.5px; color: var(--text-muted);">${Number(qs.correct_count || 0)} đúng / ${Number(qs.total_responses || 0)} lượt</div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              `;
+                `;
+              } catch (qErr) {
+                console.warn('Lỗi render thống kê câu:', qErr, qs);
+                return '<div style="border: 1px solid var(--danger-border); border-radius: var(--radius-sm); padding: 10px 14px; color: var(--danger); font-size: 12.5px;">⚠️ Dữ liệu thống kê câu hỏi bị lỗi.</div>';
+              }
             }).join('')}
           </div>
         `}
@@ -1856,9 +1899,12 @@ window.AdminCustomAssignment = (function () {
       bodyEl.innerHTML = '<div style="text-align: center; padding: 36px; color: var(--text-muted);">⏳ Đang tải chi tiết bài làm của học viên...</div>';
       try {
         const detail = await window.Admin.getTeacherAttemptDetail(attemptId);
-        const st = detail.student || {};
-        const att = detail.attempt || {};
-        const attempts = Array.isArray(detail.student_attempts) ? detail.student_attempts : [];
+        if (!detail || typeof detail !== 'object') {
+          throw new Error('Dữ liệu chi tiết bài làm không hợp lệ.');
+        }
+        const st = (detail.student && typeof detail.student === 'object') ? detail.student : {};
+        const att = (detail.attempt && typeof detail.attempt === 'object') ? detail.attempt : {};
+        const attempts = Array.isArray(detail.student_attempts) ? detail.student_attempts.filter(a => a && typeof a === 'object') : [];
         const items = Array.isArray(detail.items) ? detail.items : [];
 
         const stName = shared.safeStr(st.display_name, 'Học viên');
@@ -1875,11 +1921,11 @@ window.AdminCustomAssignment = (function () {
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               ${attempts.length > 1 ? `
                 <select id="ca-teacher-attempt-switch" class="form-control" style="width: auto; height: 36px; font-size: 13px;">
-                  ${attempts.map(a => `<option value="${shared.escapeHtml(a.id)}" ${a.id === att.id ? 'selected' : ''}>Lần ${a.attempt_number}: ${a.score_percent}/100${a.needs_manual_grading ? ' (Chờ chấm)' : ''}</option>`).join('')}
+                  ${attempts.map(a => `<option value="${shared.escapeHtml(a.id)}" ${a.id === att.id ? 'selected' : ''}>Lần ${a.attempt_number ?? '?'}: ${a.score_percent ?? 0}/100${a.needs_manual_grading ? ' (Chờ chấm)' : ''}</option>`).join('')}
                 </select>
               ` : ''}
               <div style="padding: 6px 12px; border-radius: 8px; background: var(--bg-subtle); font-weight: 800; font-size: 15px;">
-                Tổng: <span style="color: var(--primary);">${att.score_percent}/100</span> (${att.total_score}/${att.max_score}đ)
+                Tổng: <span style="color: var(--primary);">${att.score_percent ?? 0}/100</span> (${att.total_score ?? 0}/${att.max_score ?? 0}đ)
               </div>
             </div>
           </div>
@@ -1887,10 +1933,12 @@ window.AdminCustomAssignment = (function () {
           <div id="ca-manual-grade-alert" class="alert"></div>
 
           <div style="display: flex; flex-direction: column; gap: 10px;">
-            ${items.map(it => renderTeacherItemReviewHtml(it)).join('')}
+            ${items.length === 0
+              ? '<div style="text-align: center; padding: 24px; color: var(--text-muted);">Không có câu hỏi nào trong lượt làm bài này.</div>'
+              : items.map((it, idx) => renderTeacherItemReviewHtmlSafe(it, idx)).join('')}
           </div>
 
-          ${items.some(it => it.needs_manual_grading || it.question_type === 'translation') ? `
+          ${items.some(it => it && (it.needs_manual_grading || it.question_type === 'translation')) ? `
             <div style="margin-top: 16px; text-align: right;">
               <button type="button" id="btn-ca-save-manual-grades" class="btn btn-primary">💾 Lưu điểm chấm tay & cập nhật tổng</button>
             </div>
@@ -1911,8 +1959,10 @@ window.AdminCustomAssignment = (function () {
               const qid = row.dataset.qid;
               const ptsInput = row.querySelector('.ca-manual-pts');
               const fbInput = row.querySelector('.ca-manual-fb');
-              const maxPts = parseFloat(row.dataset.maxPts || '1');
-              const pts = parseFloat(ptsInput ? ptsInput.value : '0') || 0;
+              const parsedMax = parseFloat(row.dataset.maxPts || '1');
+              const maxPts = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 1;
+              const parsedPts = ptsInput ? parseFloat(ptsInput.value) : 0;
+              const pts = Number.isFinite(parsedPts) ? parsedPts : 0;
               grades.push({
                 question_id: qid,
                 points_awarded: Math.max(0, Math.min(maxPts, pts)),
@@ -1931,7 +1981,11 @@ window.AdminCustomAssignment = (function () {
                 al.textContent = '✅ Đã lưu điểm chấm tay và cập nhật tổng điểm học viên thành công!';
               }
             } catch (err) {
-              console.error('Lỗi lưu điểm chấm tay:', err);
+              if (shared && typeof shared.logRpcError === 'function') {
+                shared.logRpcError('Lưu điểm chấm tay', err);
+              } else {
+                console.error('Lỗi lưu điểm chấm tay:', err);
+              }
               const al = el('ca-manual-grade-alert');
               if (al) {
                 al.className = 'alert alert-danger show';
@@ -1945,74 +1999,120 @@ window.AdminCustomAssignment = (function () {
           });
         }
       } catch (err) {
-        console.error('Lỗi tải chi tiết bài làm học viên:', err);
+        if (shared && typeof shared.logRpcError === 'function') {
+          shared.logRpcError('Tải chi tiết bài làm học viên', err);
+        } else {
+          console.error('Lỗi tải chi tiết bài làm học viên:', err);
+        }
         const friendly = (shared && typeof shared.formatRpcError === 'function')
-          ? shared.formatRpcError(err, 'Không tải được bài làm học viên.')
+          ? shared.formatRpcError(err, 'Không tải được bài làm học viên.', 'Chưa mở được bài làm.')
           : 'Không tải được bài làm học viên.';
-        bodyEl.innerHTML = `<div style="padding: 24px; color: var(--danger);">❌ ${shared.escapeHtml(friendly)}</div>`;
+        bodyEl.innerHTML = `
+          <div style="padding: 24px; text-align: center; color: var(--danger);">
+            <div style="font-weight: 600;">❌ ${shared.escapeHtml(friendly)}</div>
+            <div style="margin-top: 12px; display: flex; gap: 8px; justify-content: center;">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-ca-back-on-err">← Quay lại danh sách lớp</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-ca-retry-attempt">🔄 Thử lại</button>
+            </div>
+          </div>
+        `;
+        const backErr = el('btn-ca-back-on-err');
+        if (backErr) backErr.addEventListener('click', fetchAndRender);
+        const retryAtt = el('btn-ca-retry-attempt');
+        if (retryAtt) retryAtt.addEventListener('click', () => openStudentAttemptDetailView(attemptId));
+      }
+    }
+
+    function renderTeacherItemReviewHtmlSafe(it, idx) {
+      try {
+        if (!it || typeof it !== 'object') {
+          return `<div style="border: 1px solid var(--danger-border); border-radius: var(--radius-sm); padding: 12px 14px; color: var(--danger); font-size: 13px;">⚠️ Câu ${idx + 1}: Dữ liệu bài làm bị lỗi.</div>`;
+        }
+        return renderTeacherItemReviewHtml(it);
+      } catch (itemErr) {
+        console.warn('Lỗi render chi tiết câu hỏi:', itemErr, it);
+        return `<div style="border: 1px solid var(--danger-border); border-radius: var(--radius-sm); padding: 12px 14px; color: var(--danger); font-size: 13px;">⚠️ Câu ${shared.escapeHtml(String((it && it.question_order) || (idx + 1)))}: Dữ liệu câu trả lời bị lỗi, không thể hiển thị.</div>`;
       }
     }
 
     function renderTeacherItemReviewHtml(it) {
       const shared = S();
-      const tMeta = shared.QUESTION_TYPES[it.question_type] || { icon: '❓', shortLabel: it.question_type };
-      const resp = it.response_payload || {};
-      const ans = it.answer_payload || {};
-      const qp = it.question_payload || {};
+      const tMeta = shared.QUESTION_TYPES[it.question_type] || { icon: '❓', shortLabel: shared.safeStr(it.question_type, 'Câu hỏi') };
+      const resp = (it.response_payload && typeof it.response_payload === 'object' && !Array.isArray(it.response_payload)) ? it.response_payload : {};
+      const ans = (it.answer_payload && typeof it.answer_payload === 'object' && !Array.isArray(it.answer_payload)) ? it.answer_payload : {};
+      const qp = (it.question_payload && typeof it.question_payload === 'object' && !Array.isArray(it.question_payload)) ? it.question_payload : {};
 
       let studentRespText = 'Chưa trả lời';
       let expectedText = '';
 
       if (it.question_type === 'mcq') {
-        const optMap = new Map((qp.options || []).map(o => [o.id, o.text]));
-        studentRespText = (resp.selected_option_ids || []).map(id => optMap.get(id) || id).join(', ') || 'Chưa chọn';
-        expectedText = (ans.correct_option_ids || []).map(id => optMap.get(id) || id).join(', ');
+        const opts = Array.isArray(qp.options) ? qp.options.filter(o => o && typeof o === 'object') : [];
+        const optMap = new Map(opts.map(o => [o.id, o.text]));
+        const selIds = Array.isArray(resp.selected_option_ids) ? resp.selected_option_ids : [];
+        const corIds = Array.isArray(ans.correct_option_ids) ? ans.correct_option_ids : [];
+        studentRespText = selIds.map(id => optMap.get(id) ?? id).join(', ') || 'Chưa chọn';
+        expectedText = corIds.map(id => optMap.get(id) ?? id).join(', ');
       } else if (it.question_type === 'true_false') {
         studentRespText = resp.selected_boolean === true ? 'Đúng' : (resp.selected_boolean === false ? 'Sai' : 'Chưa chọn');
-        expectedText = ans.correct_boolean ? 'Đúng' : 'Sai';
+        if (typeof ans.correct_boolean === 'boolean') {
+          expectedText = ans.correct_boolean ? 'Đúng' : 'Sai';
+        }
       } else if (it.question_type === 'fill_blank') {
-        studentRespText = (resp.values || []).join(' | ') || 'Chưa điền';
-        expectedText = (ans.blanks || []).map(b => (b.accepted || []).join(' / ')).join(' | ');
+        const vals = Array.isArray(resp.values) ? resp.values : [];
+        const blanks = Array.isArray(ans.blanks) ? ans.blanks : [];
+        studentRespText = vals.map(v => shared.safeStr(v, '')).join(' | ') || 'Chưa điền';
+        expectedText = blanks.map(b => (b && Array.isArray(b.accepted) ? b.accepted : []).join(' / ')).join(' | ');
       } else if (it.question_type === 'translation') {
-        studentRespText = resp.text || 'Chưa trả lời';
-        expectedText = (ans.accepted_answers || []).join(' / ');
+        studentRespText = (typeof resp.text === 'string' && resp.text.trim()) ? resp.text : 'Chưa trả lời';
+        const acc = Array.isArray(ans.accepted_answers) ? ans.accepted_answers : [];
+        expectedText = acc.join(' / ');
       } else if (it.question_type === 'word_order') {
-        const tokMap = new Map((qp.shuffled_tokens || []).map(t => [t.id, t.text]));
-        studentRespText = (resp.ordered_token_ids || []).map(id => tokMap.get(id) || '').join(' ') || 'Chưa xếp';
-        expectedText = ans.correct_sentence || (ans.tokens || []).map(t => t.text).join(' ');
+        const toks = Array.isArray(qp.shuffled_tokens) ? qp.shuffled_tokens.filter(t => t && typeof t === 'object') : [];
+        const tokMap = new Map(toks.map(t => [t.id, t.text]));
+        const ordIds = Array.isArray(resp.ordered_token_ids) ? resp.ordered_token_ids : [];
+        const ansToks = Array.isArray(ans.tokens) ? ans.tokens.filter(t => t && typeof t === 'object') : [];
+        studentRespText = ordIds.map(id => tokMap.get(id) || '').join(' ').trim() || 'Chưa xếp';
+        expectedText = shared.safeStr(ans.correct_sentence, '') || ansToks.map(t => t.text).join(' ');
       } else if (it.question_type === 'matching') {
-        const lMap = new Map((qp.left_items || []).map(x => [x.id, x.text]));
-        const rMap = new Map((qp.right_items || []).map(x => [x.id, x.text]));
-        studentRespText = (resp.matched_pairs || []).map(p => `${lMap.get(p.left_id) || '?'} → ${rMap.get(p.right_id) || '?'}`).join('; ') || 'Chưa nối';
-        expectedText = (ans.pairs || []).map(p => `${p.left_text} → ${p.right_text}`).join('; ');
+        const lItems = Array.isArray(qp.left_items) ? qp.left_items.filter(x => x && typeof x === 'object') : [];
+        const rItems = Array.isArray(qp.right_items) ? qp.right_items.filter(x => x && typeof x === 'object') : [];
+        const lMap = new Map(lItems.map(x => [x.id, x.text]));
+        const rMap = new Map(rItems.map(x => [x.id, x.text]));
+        const mPairs = Array.isArray(resp.matched_pairs) ? resp.matched_pairs.filter(p => p && typeof p === 'object') : [];
+        const aPairs = Array.isArray(ans.pairs) ? ans.pairs.filter(p => p && typeof p === 'object') : [];
+        studentRespText = mPairs.map(p => `${lMap.get(p.left_id) || '?'} → ${rMap.get(p.right_id) || '?'}`).join('; ') || 'Chưa nối';
+        expectedText = aPairs.map(p => `${p.left_text || '?'} → ${p.right_text || '?'}`).join('; ');
       }
+
+      const maxPts = Number.isFinite(Number(it.points)) ? Number(it.points) : 1;
+      const earnedPts = Number.isFinite(Number(it.points_earned)) ? Number(it.points_earned) : 0;
 
       const statusBadge = it.needs_manual_grading
         ? '<span class="import-badge-pill is-warn">⏳ Chờ giáo viên chấm</span>'
         : (it.is_correct
-          ? `<span class="import-badge-pill is-highlight">✅ +${it.points_earned}/${it.points}đ</span>`
-          : `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ ${it.points_earned}/${it.points}đ</span>`);
+          ? `<span class="import-badge-pill is-highlight">✅ +${earnedPts}/${maxPts}đ</span>`
+          : `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ ${earnedPts}/${maxPts}đ</span>`);
 
-      const allowManualEdit = it.needs_manual_grading || it.question_type === 'translation';
+      const allowManualEdit = Boolean(it.needs_manual_grading) || it.question_type === 'translation';
 
       return `
         <div style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-            <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
+            <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order ?? '?'}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
             ${statusBadge}
           </div>
-          <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
+          <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(shared.safeStr(it.prompt_text, ''))}</div>
           <div style="font-size: 13px; margin-bottom: 4px;"><span style="color: var(--text-muted);">Học viên trả lời:</span> <strong>${shared.escapeHtml(studentRespText)}</strong></div>
           ${expectedText ? `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> ${shared.escapeHtml(expectedText)}</div>` : ''}
           ${allowManualEdit ? `
-            <div class="ca-manual-grade-row" data-qid="${shared.escapeHtml(it.question_id)}" data-max-pts="${it.points}">
+            <div class="ca-manual-grade-row" data-qid="${shared.escapeHtml(it.question_id)}" data-max-pts="${maxPts}">
               <div>
-                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Chấm điểm (0–${it.points}):</label>
-                <input type="number" step="0.5" min="0" max="${it.points}" class="form-control ca-manual-pts" value="${it.points_earned ?? 0}" style="height: 34px; font-size: 13px;">
+                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Chấm điểm (0–${maxPts}):</label>
+                <input type="number" step="0.5" min="0" max="${maxPts}" class="form-control ca-manual-pts" value="${earnedPts}" style="height: 34px; font-size: 13px;">
               </div>
               <div>
                 <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Nhận xét câu này (tùy chọn):</label>
-                <input type="text" class="form-control ca-manual-fb" value="${shared.escapeHtml(it.teacher_feedback || '')}" placeholder="Nhận xét bài dịch của học viên..." style="height: 34px; font-size: 13px;">
+                <input type="text" class="form-control ca-manual-fb" value="${shared.escapeHtml(shared.safeStr(it.teacher_feedback, ''))}" placeholder="Nhận xét bài dịch của học viên..." style="height: 34px; font-size: 13px;">
               </div>
             </div>
           ` : ''}
