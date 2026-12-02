@@ -88,8 +88,12 @@ window.StudentCustomAssignment = (function () {
     const registerAudioCleanup = () => {
       dictationStates.forEach(dState => {
         if (dState.audio) {
-          try { dState.audio.pause(); } catch (_) {}
+          try { dState.audio.pause(); dState.audio.src = ''; } catch (_) {}
           dState.audio = null;
+        }
+        if (dState.blobUrl) {
+          try { URL.revokeObjectURL(dState.blobUrl); } catch (_) {}
+          dState.blobUrl = '';
         }
         dState.isPlaying = false;
       });
@@ -613,7 +617,7 @@ window.StudentCustomAssignment = (function () {
         const rightItems = Array.isArray(qp.right_items) ? qp.right_items : [];
         const matchedPairs = Array.isArray(curResp.matched_pairs) ? curResp.matched_pairs : [];
 
-        const pairColors = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444', '#84cc16', '#f97316', '#14b8a6', '#a855f7', '#64748b'];
+        const pairColors = ['#1d4ed8', '#047857', '#b45309', '#be185d', '#6d28d9', '#0e7490', '#b91c1c', '#4d7c0f', '#c2410c', '#0f766e', '#7e22ce', '#334155'];
         const leftToColorIdx = new Map();
         const rightToColorIdx = new Map();
         const leftToPairNum = new Map();
@@ -793,6 +797,12 @@ window.StudentCustomAssignment = (function () {
               duration: Number.isFinite(Number(qp.audio_duration_sec)) ? Number(qp.audio_duration_sec) : 0,
               signedUrl: '',
               signedUrlExpiresAt: 0,
+              blobUrl: '',
+              triedBlobFallback: false,
+              upgradingToBlob: false,
+              isScrubbing: false,
+              scrubPreviewTime: 0,
+              pendingSeekTime: null,
               loadingUrl: false,
               registeringPlay: false,
               errorMsg: '',
@@ -805,6 +815,17 @@ window.StudentCustomAssignment = (function () {
               dState.selectedSpeed = speeds.includes(1) ? 1 : speeds[0];
             }
           }
+
+          const getEffectiveDuration = () => {
+            if (dState.audio && Number.isFinite(dState.audio.duration) && dState.audio.duration > 0) {
+              return dState.audio.duration;
+            }
+            if (Number.isFinite(dState.duration) && dState.duration > 0) {
+              return dState.duration;
+            }
+            const fallback = Number(qp.audio_duration_sec);
+            return (Number.isFinite(fallback) && fallback > 0) ? fallback : 0;
+          };
 
           const fetchSignedAudioUrl = async (forceRefresh = false) => {
             const audioPath = shared.safeStr(qp.audio_path, '');
@@ -831,25 +852,62 @@ window.StudentCustomAssignment = (function () {
             return url;
           };
 
-          const attachAudioElement = (url) => {
+          const updateProgressDom = (overrideTime = null) => {
+            if (!bodyHost.contains(playerHost)) return;
+            const rangeEl = playerHost.querySelector('#ca-dict-progress-range');
+            const timeLbl = playerHost.querySelector('.ca-dict-time-label');
+            const dur = getEffectiveDuration();
+            const rawCur = (overrideTime !== null)
+              ? overrideTime
+              : (dState.isScrubbing ? dState.scrubPreviewTime : (dState.currentTime || 0));
+            const cur = Math.max(0, dur > 0 ? Math.min(dur, rawCur) : rawCur);
+            const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+            if (rangeEl) {
+              if (dur > 0) rangeEl.max = dur.toFixed(2);
+              if (overrideTime === null && !dState.isScrubbing) {
+                rangeEl.value = cur.toFixed(2);
+              }
+              rangeEl.style.setProperty('--range-pct', `${pct.toFixed(1)}%`);
+            }
+            if (timeLbl) {
+              timeLbl.textContent = `${shared.formatDurationSec(cur)} / ${shared.formatDurationSec(dur)}`;
+            }
+          };
+
+          const attachAudioElement = (url, { isBlob = false } = {}) => {
             if (dState.audio && dState.audio.datasetUrl === url) return dState.audio;
             if (dState.audio) {
-              try { dState.audio.pause(); } catch (_) {}
+              try { dState.audio.pause(); dState.audio.src = ''; } catch (_) {}
             }
             const audio = new Audio();
             audio.preload = 'auto';
             audio.setAttribute('playsinline', '');
             audio.datasetUrl = url;
+            audio.datasetIsBlob = isBlob ? '1' : '0';
             audio.src = url;
             audio.playbackRate = dState.selectedSpeed;
 
-            audio.addEventListener('loadedmetadata', () => {
+            const syncMetaDuration = () => {
               if (Number.isFinite(audio.duration) && audio.duration > 0) {
                 dState.duration = audio.duration;
-                updateProgressDom();
               }
-            });
+              if (dState.pendingSeekTime !== null && audio.readyState >= 1) {
+                const target = dState.pendingSeekTime;
+                dState.pendingSeekTime = null;
+                try {
+                  const effDur = getEffectiveDuration();
+                  const clamped = Math.max(0, effDur > 0 ? Math.min(effDur, target) : target);
+                  audio.currentTime = clamped;
+                  dState.currentTime = clamped;
+                } catch (_) {}
+              }
+              updateProgressDom();
+            };
+
+            audio.addEventListener('loadedmetadata', syncMetaDuration);
+            audio.addEventListener('durationchange', syncMetaDuration);
             audio.addEventListener('timeupdate', () => {
+              if (dState.isScrubbing) return;
               dState.currentTime = Number(audio.currentTime || 0);
               if (Number.isFinite(audio.duration) && audio.duration > 0) {
                 dState.duration = audio.duration;
@@ -880,8 +938,10 @@ window.StudentCustomAssignment = (function () {
               dState.isPlaying = false;
               dState.inFlightPlay = false;
               dState.isPausedMidPlay = false;
-              dState.signedUrl = '';
-              dState.signedUrlExpiresAt = 0;
+              if (!isBlob) {
+                dState.signedUrl = '';
+                dState.signedUrlExpiresAt = 0;
+              }
               dState.errorMsg = 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.';
               renderPlayerDom();
             });
@@ -890,17 +950,126 @@ window.StudentCustomAssignment = (function () {
             return audio;
           };
 
-          const updateProgressDom = () => {
-            if (!bodyHost.contains(playerHost)) return;
-            const fill = playerHost.querySelector('.ca-dict-progress-fill');
-            const timeLbl = playerHost.querySelector('.ca-dict-time-label');
-            const dur = dState.duration > 0 ? dState.duration : 0;
-            const cur = Math.min(dur || dState.currentTime, dState.currentTime || 0);
-            const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
-            if (fill) fill.style.width = `${pct.toFixed(1)}%`;
-            if (timeLbl) {
-              timeLbl.textContent = `${shared.formatDurationSec(cur)} / ${shared.formatDurationSec(dur || qp.audio_duration_sec)}`;
+          const upgradeAudioToBlobAndSeek = async (targetTime, resumePlaying) => {
+            if (dState.upgradingToBlob || dState.triedBlobFallback) return;
+            dState.triedBlobFallback = true;
+            dState.upgradingToBlob = true;
+            dState.inlineNotice = 'Đang tối ưu âm thanh để hỗ trợ tua mượt...';
+            renderPlayerDom();
+
+            try {
+              const sourceUrl = dState.signedUrl || await fetchSignedAudioUrl(false);
+              const res = await fetch(sourceUrl);
+              if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+              }
+              const blob = await res.blob();
+              if (dState.blobUrl) {
+                try { URL.revokeObjectURL(dState.blobUrl); } catch (_) {}
+              }
+              const objUrl = URL.createObjectURL(blob);
+              dState.blobUrl = objUrl;
+              dState.pendingSeekTime = Math.max(0, targetTime);
+              const blobAudio = attachAudioElement(objUrl, { isBlob: true });
+              blobAudio.playbackRate = dState.selectedSpeed;
+              dState.inlineNotice = '';
+              dState.upgradingToBlob = false;
+              renderPlayerDom();
+
+              if (resumePlaying) {
+                try {
+                  await blobAudio.play();
+                } catch (playErr) {
+                  if (playErr && playErr.name === 'NotAllowedError') {
+                    dState.isPlaying = false;
+                    dState.isPausedMidPlay = Boolean(dState.inFlightPlay);
+                    dState.inlineNotice = 'Chạm nút Tiếp tục để phát tiếp từ vị trí đã tua.';
+                    renderPlayerDom();
+                  }
+                }
+              }
+            } catch (blobErr) {
+              console.warn('Không tải được Blob fallback để tua:', blobErr);
+              dState.upgradingToBlob = false;
+              dState.inlineNotice = 'Trình duyệt không hỗ trợ tua trực tiếp tệp âm thanh này.';
+              renderPlayerDom();
             }
+          };
+
+          const seekToTime = (targetSec) => {
+            if (isLocked || dState.loadingUrl || dState.registeringPlay) return;
+            const dur = getEffectiveDuration();
+            const clamped = Math.max(0, dur > 0 ? Math.min(dur, targetSec) : targetSec);
+            dState.currentTime = clamped;
+            dState.scrubPreviewTime = clamped;
+            updateProgressDom(clamped);
+
+            const audio = dState.audio;
+            if (!audio) {
+              dState.pendingSeekTime = clamped;
+              return;
+            }
+            audio.playbackRate = dState.selectedSpeed;
+            const wasPlaying = !audio.paused && !audio.ended;
+
+            if (audio.readyState === 0) {
+              dState.pendingSeekTime = clamped;
+              return;
+            }
+
+            const notSeekable = audio.datasetIsBlob !== '1' && (
+              (audio.seekable && audio.seekable.length === 0) ||
+              audio.duration === Infinity
+            );
+            if (notSeekable && !dState.triedBlobFallback) {
+              void upgradeAudioToBlobAndSeek(clamped, wasPlaying);
+              return;
+            }
+
+            try {
+              audio.currentTime = clamped;
+            } catch (_) {
+              if (!dState.triedBlobFallback && audio.datasetIsBlob !== '1') {
+                void upgradeAudioToBlobAndSeek(clamped, wasPlaying);
+              }
+              return;
+            }
+
+            // Kiểm tra xem Range seek trên signed URL có bị nhảy về 0 không
+            if (!dState.triedBlobFallback && audio.datasetIsBlob !== '1' && clamped > 1.2) {
+              setTimeout(() => {
+                if (!bodyHost.contains(playerHost) || dState.audio !== audio) return;
+                if (!dState.triedBlobFallback && Math.abs((audio.currentTime || 0) - clamped) > 1.8) {
+                  void upgradeAudioToBlobAndSeek(clamped, !audio.paused && !audio.ended);
+                }
+              }, 240);
+            }
+          };
+
+          const seekByDelta = (deltaSec) => {
+            const base = dState.isScrubbing
+              ? dState.scrubPreviewTime
+              : ((dState.audio && dState.audio.readyState >= 1) ? Number(dState.audio.currentTime || dState.currentTime || 0) : (dState.currentTime || 0));
+            seekToTime(base + deltaSec);
+          };
+
+          const togglePlayPause = () => {
+            if (isLocked || dState.loadingUrl || dState.registeringPlay || dState.upgradingToBlob) return;
+            if (dState.inFlightPlay && dState.audio && !dState.audio.ended) {
+              if (dState.isPlaying) {
+                dState.audio.pause();
+                return;
+              }
+              // Tiếp tục phát đoạn đang tạm dừng -> KHÔNG gọi register_dictation_play
+              dState.audio.playbackRate = dState.selectedSpeed;
+              dState.audio.play().catch(playErr => {
+                console.warn('Lỗi tiếp tục phát âm thanh:', playErr);
+                dState.inlineNotice = 'Chạm lại nút Tiếp tục để phát âm thanh.';
+                renderPlayerDom();
+              });
+              return;
+            }
+            void beginNewPlay({ startTime: dState.currentTime });
           };
 
           const renderPlayerDom = () => {
@@ -908,6 +1077,15 @@ window.StudentCustomAssignment = (function () {
             if (dState.errorMsg) {
               renderAudioErrorBox(dState.errorMsg);
               return;
+            }
+
+            // Giữ focus bàn phím khi render lại bên trong trình phát
+            const activeEl = document.activeElement;
+            let restoreTarget = null;
+            if (activeEl && playerHost.contains(activeEl)) {
+              if (activeEl.id) restoreTarget = { id: activeEl.id };
+              else if (activeEl.dataset && activeEl.dataset.speed) restoreTarget = { speed: activeEl.dataset.speed };
+              else if (activeEl.classList && activeEl.classList.contains('ca-dict-player-card-inner')) restoreTarget = { card: true };
             }
 
             const maxP = dState.maxPlays;
@@ -928,75 +1106,85 @@ window.StudentCustomAssignment = (function () {
               }
             }
 
-            const playBtnDisabled = isLocked || dState.loadingUrl || dState.registeringPlay || (!dState.inFlightPlay && !canStartNewPlay);
-            const replayBtnDisabled = isLocked || dState.loadingUrl || dState.registeringPlay || !canStartNewPlay;
+            const busyAudio = dState.loadingUrl || dState.registeringPlay || dState.upgradingToBlob;
+            const playBtnDisabled = isLocked || busyAudio || (!dState.inFlightPlay && !canStartNewPlay);
+            const seekBtnsDisabled = isLocked || busyAudio;
+            const replayBtnDisabled = isLocked || busyAudio || !canStartNewPlay;
 
             let playLabel = '▶️ Phát';
-            if (dState.loadingUrl) playLabel = '⏳ Đang tải âm thanh...';
-            else if (dState.registeringPlay) playLabel = '⏳ Đang mở lượt nghe...';
+            if (dState.loadingUrl) playLabel = '⏳ Đang tải...';
+            else if (dState.upgradingToBlob) playLabel = '⏳ Đang tối ưu tua...';
+            else if (dState.registeringPlay) playLabel = '⏳ Đang mở lượt...';
             else if (dState.isPlaying) playLabel = '⏸️ Tạm dừng';
             else if (dState.inFlightPlay && dState.isPausedMidPlay) playLabel = '▶️ Tiếp tục';
             else if (!canStartNewPlay) playLabel = '🔒 Hết lượt nghe';
 
-            const dur = dState.duration > 0 ? dState.duration : (Number(qp.audio_duration_sec) || 0);
-            const cur = Math.min(dur || dState.currentTime, dState.currentTime || 0);
+            const dur = getEffectiveDuration();
+            const displayCur = dState.isScrubbing ? dState.scrubPreviewTime : (dState.currentTime || 0);
+            const cur = Math.max(0, dur > 0 ? Math.min(dur, displayCur) : displayCur);
             const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
 
             playerHost.innerHTML = `
-              <div class="ca-dict-player-top">
-                <span style="font-size: 13px; font-weight: 700; color: var(--text-main);">🎧 Trình phát âm thanh</span>
-                <span class="ca-dict-plays-badge ${badgeExhausted ? 'is-exhausted' : ''}">${shared.escapeHtml(badgeText)}</span>
-              </div>
-
-              <div class="ca-dict-controls-row">
-                <button type="button" class="btn btn-primary ca-dict-play-btn" id="btn-ca-dict-play" ${playBtnDisabled ? 'disabled' : ''}>
-                  ${shared.escapeHtml(playLabel)}
-                </button>
-                <button type="button" class="btn btn-outline ca-dict-replay-btn" id="btn-ca-dict-replay" ${replayBtnDisabled ? 'disabled' : ''} title="Bắt đầu lượt nghe mới từ đầu">
-                  🔁 Nghe lại từ đầu
-                </button>
-              </div>
-
-              <div class="ca-dict-progress-wrap">
-                <div class="ca-dict-progress-track" aria-hidden="true">
-                  <div class="ca-dict-progress-fill" style="width: ${pct.toFixed(1)}%;"></div>
+              <div class="ca-dict-player-card-inner" tabindex="0" aria-label="Trình phát âm thanh nghe viết, dùng phím cách để phát hoặc tạm dừng, phím mũi tên trái phải để tua 5 giây" style="outline: none;">
+                <div class="ca-dict-player-top">
+                  <span style="font-size: 13px; font-weight: 700; color: var(--text-main);">🎧 Trình phát âm thanh</span>
+                  <span class="ca-dict-plays-badge ${badgeExhausted ? 'is-exhausted' : ''}">${shared.escapeHtml(badgeText)}</span>
                 </div>
-                <span class="ca-dict-time-label">${shared.escapeHtml(shared.formatDurationSec(cur))} / ${shared.escapeHtml(shared.formatDurationSec(dur))}</span>
-              </div>
 
-              <div class="ca-dict-speed-row">
-                <div class="ca-dict-speed-group">
-                  <span style="font-size: 12px; font-weight: 700; color: var(--text-muted);">Tốc độ:</span>
-                  ${speeds.map(sp => `
-                    <button type="button" class="ca-dict-speed-btn ${Number(dState.selectedSpeed) === sp ? 'is-active' : ''}" data-speed="${sp}" ${isLocked ? 'disabled' : ''}>
-                      ${sp}x
-                    </button>
-                  `).join('')}
+                <div class="ca-dict-controls-row">
+                  <button type="button" class="btn btn-secondary ca-dict-seek-btn" id="btn-ca-dict-back5" aria-label="Tua lùi 5 giây" ${seekBtnsDisabled ? 'disabled' : ''}>
+                    ⏪ -5 giây
+                  </button>
+                  <button type="button" class="btn btn-primary ca-dict-play-btn" id="btn-ca-dict-play" ${playBtnDisabled ? 'disabled' : ''}>
+                    ${shared.escapeHtml(playLabel)}
+                  </button>
+                  <button type="button" class="btn btn-secondary ca-dict-seek-btn" id="btn-ca-dict-fwd5" aria-label="Tua tới 5 giây" ${seekBtnsDisabled ? 'disabled' : ''}>
+                    +5 giây ⏩
+                  </button>
+                  <button type="button" class="btn btn-outline ca-dict-replay-btn" id="btn-ca-dict-replay" ${replayBtnDisabled ? 'disabled' : ''} title="Bắt đầu lượt nghe mới từ đầu">
+                    🔁 Nghe lại từ đầu
+                  </button>
                 </div>
-                ${dState.inlineNotice ? `<span style="font-size: 12px; color: var(--warning); font-weight: 600;">${shared.escapeHtml(dState.inlineNotice)}</span>` : ''}
+
+                <div class="ca-dict-progress-wrap">
+                  <input
+                    type="range"
+                    class="ca-dict-progress-range"
+                    id="ca-dict-progress-range"
+                    aria-label="Thanh tiến trình âm thanh"
+                    min="0"
+                    max="${dur > 0 ? dur.toFixed(2) : 100}"
+                    step="0.1"
+                    value="${cur.toFixed(2)}"
+                    style="--range-pct: ${pct.toFixed(1)}%;"
+                    ${seekBtnsDisabled ? 'disabled' : ''}
+                  >
+                  <span class="ca-dict-time-label">${shared.escapeHtml(shared.formatDurationSec(cur))} / ${shared.escapeHtml(shared.formatDurationSec(dur))}</span>
+                </div>
+                <div class="ca-dict-seek-hint">Kéo thanh tiến trình hoặc bấm -5 giây / +5 giây để nghe lại đoạn bất kỳ.</div>
+
+                <div class="ca-dict-speed-row">
+                  <div class="ca-dict-speed-group">
+                    <span style="font-size: 12px; font-weight: 700; color: var(--text-muted);">Tốc độ:</span>
+                    ${speeds.map(sp => `
+                      <button type="button" class="ca-dict-speed-btn ${Number(dState.selectedSpeed) === sp ? 'is-active' : ''}" data-speed="${sp}" ${isLocked ? 'disabled' : ''}>
+                        ${sp}x
+                      </button>
+                    `).join('')}
+                  </div>
+                  ${dState.inlineNotice ? `<span style="font-size: 12px; color: var(--warning); font-weight: 600;">${shared.escapeHtml(dState.inlineNotice)}</span>` : ''}
+                </div>
               </div>
             `;
 
             const playBtn = playerHost.querySelector('#btn-ca-dict-play');
-            if (playBtn) {
-              playBtn.addEventListener('click', () => {
-                if (dState.inFlightPlay && dState.audio && !dState.audio.ended) {
-                  if (dState.isPlaying) {
-                    dState.audio.pause();
-                    return;
-                  }
-                  // Tiếp tục phát đoạn đang tạm dừng -> KHÔNG gọi register_dictation_play
-                  dState.audio.playbackRate = dState.selectedSpeed;
-                  dState.audio.play().catch(playErr => {
-                    console.warn('Lỗi tiếp tục phát âm thanh:', playErr);
-                    dState.inlineNotice = 'Chạm lại nút Tiếp tục để phát âm thanh.';
-                    renderPlayerDom();
-                  });
-                  return;
-                }
-                void beginNewPlay();
-              });
-            }
+            if (playBtn) playBtn.addEventListener('click', togglePlayPause);
+
+            const back5Btn = playerHost.querySelector('#btn-ca-dict-back5');
+            if (back5Btn) back5Btn.addEventListener('click', () => seekByDelta(-5));
+
+            const fwd5Btn = playerHost.querySelector('#btn-ca-dict-fwd5');
+            if (fwd5Btn) fwd5Btn.addEventListener('click', () => seekByDelta(5));
 
             const replayBtn = playerHost.querySelector('#btn-ca-dict-replay');
             if (replayBtn) {
@@ -1008,8 +1196,40 @@ window.StudentCustomAssignment = (function () {
                 dState.isPausedMidPlay = false;
                 dState.isPlaying = false;
                 dState.currentTime = 0;
-                void beginNewPlay();
+                dState.pendingSeekTime = 0;
+                void beginNewPlay({ startTime: 0 });
               });
+            }
+
+            const rangeEl = playerHost.querySelector('#ca-dict-progress-range');
+            if (rangeEl) {
+              rangeEl.addEventListener('pointerdown', () => {
+                dState.isScrubbing = true;
+                dState.scrubPreviewTime = Number(rangeEl.value) || 0;
+              });
+              rangeEl.addEventListener('touchstart', () => {
+                dState.isScrubbing = true;
+                dState.scrubPreviewTime = Number(rangeEl.value) || 0;
+              }, { passive: true });
+              rangeEl.addEventListener('input', () => {
+                dState.isScrubbing = true;
+                const val = Number(rangeEl.value) || 0;
+                dState.scrubPreviewTime = val;
+                updateProgressDom(val);
+              });
+              rangeEl.addEventListener('change', () => {
+                const target = Number(rangeEl.value) || 0;
+                dState.isScrubbing = false;
+                seekToTime(target);
+              });
+              const cancelScrub = () => {
+                if (dState.isScrubbing) {
+                  dState.isScrubbing = false;
+                  updateProgressDom();
+                }
+              };
+              rangeEl.addEventListener('pointercancel', cancelScrub);
+              rangeEl.addEventListener('touchcancel', cancelScrub);
             }
 
             playerHost.querySelectorAll('.ca-dict-speed-btn').forEach(btn => {
@@ -1023,10 +1243,49 @@ window.StudentCustomAssignment = (function () {
                 renderPlayerDom();
               });
             });
+
+            // Khôi phục tiêu điểm bàn phím nếu trước đó user đang điều khiển bằng phím
+            if (restoreTarget) {
+              let toFocus = null;
+              if (restoreTarget.id) toFocus = playerHost.querySelector(`#${restoreTarget.id}`);
+              else if (restoreTarget.speed) toFocus = playerHost.querySelector(`.ca-dict-speed-btn[data-speed="${restoreTarget.speed}"]`);
+              else if (restoreTarget.card) toFocus = playerHost.querySelector('.ca-dict-player-card-inner');
+              if (toFocus && !toFocus.disabled) {
+                try { toFocus.focus({ preventScroll: true }); } catch (_) {}
+              } else {
+                const cardInner = playerHost.querySelector('.ca-dict-player-card-inner');
+                if (cardInner) {
+                  try { cardInner.focus({ preventScroll: true }); } catch (_) {}
+                }
+              }
+            }
           };
 
-          const beginNewPlay = async () => {
-            if (dState.registeringPlay || dState.loadingUrl || isLocked) return;
+          // Phím tắt chỉ hoạt động khi tiêu điểm đang nằm trong #ca-dict-player-host; KHÔNG bao giờ đụng ô gõ đáp án
+          if (!playerHost.dataset.kbdBound) {
+            playerHost.dataset.kbdBound = '1';
+            playerHost.addEventListener('keydown', (e) => {
+              const target = e.target;
+              const tag = (target && target.tagName) ? target.tagName.toUpperCase() : '';
+              if (tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+              if (tag === 'INPUT' && target.type !== 'range') return;
+
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                seekByDelta(-5);
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                seekByDelta(5);
+              } else if (e.key === ' ' || e.code === 'Space') {
+                if (tag === 'BUTTON') return; // nút bấm tự kích hoạt click
+                e.preventDefault();
+                togglePlayPause();
+              }
+            });
+          }
+
+          const beginNewPlay = async ({ startTime = 0 } = {}) => {
+            if (dState.registeringPlay || dState.loadingUrl || dState.upgradingToBlob || isLocked) return;
             const maxP = dState.maxPlays;
             if (mode !== 'mistake_review' && maxP > 0 && dState.playsUsed >= maxP) {
               dState.inFlightPlay = false;
@@ -1038,15 +1297,15 @@ window.StudentCustomAssignment = (function () {
             dState.errorMsg = '';
 
             try {
-              const needRefresh = !dState.signedUrl || dState.signedUrlExpiresAt <= Date.now() + 15000;
+              const needRefresh = !dState.blobUrl && (!dState.signedUrl || dState.signedUrlExpiresAt <= Date.now() + 15000);
               if (needRefresh) {
                 dState.loadingUrl = true;
                 renderPlayerDom();
                 const freshUrl = await fetchSignedAudioUrl(true);
                 dState.loadingUrl = false;
-                attachAudioElement(freshUrl);
+                attachAudioElement(freshUrl, { isBlob: false });
               } else if (!dState.audio) {
-                attachAudioElement(dState.signedUrl);
+                attachAudioElement(dState.blobUrl || dState.signedUrl, { isBlob: Boolean(dState.blobUrl) });
               }
 
               // Đếm lượt nghe phía server cho live attempt
@@ -1071,9 +1330,10 @@ window.StudentCustomAssignment = (function () {
 
               dState.inFlightPlay = true;
               dState.isPausedMidPlay = false;
-              dState.currentTime = 0;
+              const targetStart = Math.max(0, Number(startTime) || 0);
+              dState.currentTime = targetStart;
               if (dState.audio) {
-                try { dState.audio.currentTime = 0; } catch (_) {}
+                try { dState.audio.currentTime = targetStart; } catch (_) { dState.pendingSeekTime = targetStart; }
                 dState.audio.playbackRate = dState.selectedSpeed;
                 try {
                   await dState.audio.play();
@@ -1113,14 +1373,14 @@ window.StudentCustomAssignment = (function () {
               return;
             }
             try {
-              if (!dState.signedUrl || forceRefresh || dState.signedUrlExpiresAt <= Date.now() + 15000) {
+              if (!dState.blobUrl && (!dState.signedUrl || forceRefresh || dState.signedUrlExpiresAt <= Date.now() + 15000)) {
                 dState.loadingUrl = true;
                 renderPlayerDom();
                 const url = await fetchSignedAudioUrl(forceRefresh);
                 dState.loadingUrl = false;
-                attachAudioElement(url);
+                attachAudioElement(url, { isBlob: false });
               } else if (!dState.audio) {
-                attachAudioElement(dState.signedUrl);
+                attachAudioElement(dState.blobUrl || dState.signedUrl, { isBlob: Boolean(dState.blobUrl) });
               }
               renderPlayerDom();
             } catch (err) {
@@ -1132,10 +1392,10 @@ window.StudentCustomAssignment = (function () {
           };
 
           renderPlayerDom();
-          if (!dState.signedUrl || dState.signedUrlExpiresAt <= Date.now() + 15000) {
+          if (!dState.blobUrl && (!dState.signedUrl || dState.signedUrlExpiresAt <= Date.now() + 15000)) {
             void prepareAndRenderPlayer({ forceRefresh: false });
           } else if (!dState.audio) {
-            attachAudioElement(dState.signedUrl);
+            attachAudioElement(dState.blobUrl || dState.signedUrl, { isBlob: Boolean(dState.blobUrl) });
             renderPlayerDom();
           }
         } catch (outerErr) {

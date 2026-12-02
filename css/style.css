@@ -571,6 +571,34 @@ textarea.form-control {
   cursor: not-allowed;
 }
 
+[data-theme="dark"] .btn-primary {
+  background-color: var(--primary);
+  color: #0b0f19;
+}
+
+[data-theme="dark"] .btn-primary:hover:not(:disabled) {
+  background-color: var(--primary-hover);
+  color: #0b0f19;
+}
+
+[data-theme="dark"] .btn-outline:hover:not(:disabled) {
+  color: #fecaca;
+}
+
+[data-theme="dark"] .btn-danger {
+  background-color: #dc2626;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .btn:disabled {
+  opacity: 1;
+  background-color: #162033;
+  border-color: #27354f;
+  color: #94a3b8;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 /* ALERT MESSAGES */
 .alert {
   padding: 12px 16px;
@@ -2048,6 +2076,10 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   white-space: nowrap;
 }
 
+[data-theme="dark"] .ca-q-badge {
+  color: #fecaca;
+}
+
 .ca-q-points-chip {
   font-size: 12px;
   font-weight: 700;
@@ -2197,6 +2229,10 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   background: var(--primary-light);
   border-color: var(--primary-border);
   color: var(--primary);
+}
+
+[data-theme="dark"] .ca-nav-dot.is-answered {
+  color: #fca5a5;
 }
 
 .ca-nav-dot.is-right {
@@ -2368,6 +2404,35 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 .ca-word-chip.is-used {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+[data-theme="dark"] .ca-tray-chip,
+[data-theme="dark"] .ca-blank-drop-btn.is-filled {
+  color: #fecaca;
+}
+
+[data-theme="dark"] .ca-word-chip.is-used {
+  opacity: 1;
+  background-color: #162033;
+  border-color: #27354f;
+  color: #94a3b8;
+  text-decoration: line-through;
+}
+
+[data-theme="dark"] .ca-opt-btn:disabled,
+[data-theme="dark"] .ca-tf-btn:disabled,
+[data-theme="dark"] .ca-match-card:disabled {
+  background-color: #162033;
+  border-color: #27354f;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+[data-theme="dark"] .ca-opt-btn.is-selected:disabled,
+[data-theme="dark"] .ca-tf-btn.is-selected:disabled {
+  background-color: rgba(248, 113, 113, 0.2);
+  border-color: var(--primary);
+  color: #f8fafc;
 }
 
 .ca-tray-item {
@@ -2708,6 +2773,10 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   box-shadow: 0 0 0 2px var(--primary-light);
 }
 
+[data-theme="dark"] .ca-q-pill.is-in-view {
+  color: #0b0f19;
+}
+
 .ca-q-pill.is-in-view.has-warning::after {
   background: var(--accent-gold);
   border: 1px solid #ffffff;
@@ -2961,10 +3030,18 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   border: 1px solid var(--primary-border);
 }
 
+[data-theme="dark"] .ca-dict-plays-badge {
+  color: #fecaca;
+}
+
 .ca-dict-plays-badge.is-exhausted {
   background: var(--danger-bg);
   color: var(--danger);
   border-color: var(--danger-border);
+}
+
+[data-theme="dark"] .ca-dict-plays-badge.is-exhausted {
+  color: #fca5a5;
 }
 
 .ca-dict-controls-row {
@@ -2975,16 +3052,27 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   margin-bottom: 10px;
 }
 
+.ca-dict-seek-btn {
+  min-height: 44px;
+  min-width: 74px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+
 .ca-dict-play-btn {
-  min-height: 46px;
-  min-width: 132px;
-  font-size: 15px;
+  min-height: 44px;
+  min-width: 120px;
+  padding: 0 14px;
+  font-size: 14.5px;
   font-weight: 800;
-  flex: 1 1 150px;
+  flex: 1 1 130px;
 }
 
 .ca-dict-replay-btn {
-  min-height: 46px;
+  min-height: 44px;
+  padding: 0 12px;
   font-size: 13.5px;
   font-weight: 700;
   flex: 0 1 auto;
@@ -2994,37 +3082,111 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 
-/* Thanh tiến trình chỉ để hiển thị — không cho kéo hay tua */
-.ca-dict-progress-track {
-  flex: 1;
-  height: 9px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+.ca-dict-progress-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.ca-dict-progress-range:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.ca-dict-progress-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.ca-dict-progress-range::-webkit-slider-runnable-track {
+  height: 8px;
   border-radius: 999px;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
+  border: 1px solid var(--border-color);
+  background: linear-gradient(
+    to right,
+    var(--primary) 0%,
+    var(--primary) var(--range-pct, 0%),
+    var(--bg-card) var(--range-pct, 0%),
+    var(--bg-card) 100%
+  );
 }
 
-.ca-dict-progress-fill {
-  height: 100%;
-  width: 0%;
-  background: linear-gradient(90deg, var(--primary), #60a5fa);
-  transition: width 0.1s linear;
+.ca-dict-progress-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  cursor: grab;
+  transition: transform 0.12s ease;
+}
+
+[data-theme="dark"] .ca-dict-progress-range::-webkit-slider-thumb {
+  border-color: #0b0f19;
+}
+
+.ca-dict-progress-range::-webkit-slider-thumb:active {
+  transform: scale(1.12);
+  cursor: grabbing;
+}
+
+.ca-dict-progress-range::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+}
+
+.ca-dict-progress-range::-moz-range-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.ca-dict-progress-range::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  cursor: grab;
+}
+
+[data-theme="dark"] .ca-dict-progress-range::-moz-range-thumb {
+  border-color: #0b0f19;
 }
 
 .ca-dict-time-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-  min-width: 82px;
+  color: var(--text-main);
+  min-width: 86px;
   text-align: right;
   user-select: none;
+}
+
+.ca-dict-seek-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
 }
 
 .ca-dict-speed-row {
@@ -3043,22 +3205,61 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 }
 
 .ca-dict-speed-btn {
-  min-height: 36px;
-  min-width: 52px;
-  padding: 4px 10px;
+  min-height: 44px;
+  min-width: 56px;
+  padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
   background: var(--bg-card);
   color: var(--text-main);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ca-dict-speed-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--bg-subtle);
 }
 
 .ca-dict-speed-btn.is-active {
   background: var(--primary);
   border-color: var(--primary);
-  color: #fff;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .ca-dict-speed-btn.is-active,
+[data-theme="dark"] .ca-dict-speed-btn.is-active:hover:not(:disabled) {
+  color: #0b0f19;
+}
+
+.ca-dict-speed-btn.is-active:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.ca-dict-speed-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+[data-theme="dark"] .ca-dict-speed-btn:disabled {
+  opacity: 1;
+  background: #162033;
+  border-color: #27354f;
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .ca-dict-speed-btn.is-active:disabled {
+  background: #27354f;
+  border-color: #475569;
+  color: #cbd5e1;
+}
+
+.ca-player-wrap .ca-btn-exit-player,
+.ca-player-footer .btn {
+  min-height: 44px;
 }
 
 .ca-dict-input-card {
@@ -3162,15 +3363,23 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
 }
 
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .ca-dict-controls-row {
-    flex-direction: column;
-    align-items: stretch;
+    gap: 6px;
   }
-  .ca-dict-play-btn,
+  .ca-dict-seek-btn {
+    min-width: 64px;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+  .ca-dict-play-btn {
+    min-width: 104px;
+    padding: 0 10px;
+    font-size: 13.5px;
+  }
   .ca-dict-replay-btn {
     width: 100%;
-    flex: none;
+    flex: 1 1 100%;
   }
 }
 
