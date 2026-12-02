@@ -1076,7 +1076,8 @@ window.Admin = (function () {
     isPublished = false,
     customSettings = {},
     questions = [],
-    metadataOnly = false
+    metadataOnly = false,
+    clientAssignmentId = null
   }) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
@@ -1097,11 +1098,160 @@ window.Admin = (function () {
       p_is_published: Boolean(isPublished),
       p_custom_settings: (customSettings && typeof customSettings === 'object' && !Array.isArray(customSettings)) ? customSettings : {},
       p_questions: Array.isArray(questions) ? questions : [],
-      p_metadata_only: Boolean(metadataOnly)
+      p_metadata_only: Boolean(metadataOnly),
+      p_client_assignment_id: clientAssignmentId || null
     });
 
     if (error) throw error;
     return data;
+  }
+
+  const dictationAudioUrlCache = new Map();
+
+  function resolveDictationAudioMime(file, ext) {
+    const mapByExt = {
+      mp3: 'audio/mpeg',
+      m4a: 'audio/mp4',
+      wav: 'audio/wav',
+      aac: 'audio/aac',
+      ogg: 'audio/ogg',
+      webm: 'audio/webm'
+    };
+    const rawMime = String((file && file.type) || '').trim().toLowerCase().split(';')[0];
+    const allowed = new Set([
+      'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/m4a', 'audio/x-m4a',
+      'audio/wav', 'audio/x-wav', 'audio/aac', 'audio/x-aac', 'audio/ogg', 'audio/webm'
+    ]);
+    if (allowed.has(rawMime)) return rawMime;
+    if (rawMime === 'audio/wave' || rawMime === 'audio/vnd.wave') return 'audio/wav';
+    return mapByExt[ext] || 'audio/mpeg';
+  }
+
+  async function uploadDictationAudio({ classId, assignmentId, file, onProgress = null, onRegisterCancel = null }) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    if (!classId || !assignmentId || !file) {
+      throw new Error('Thiếu thông tin lớp, bài tập hoặc file âm thanh.');
+    }
+
+    const fileName = file.name || 'audio.mp3';
+    const ext = (fileName.split('.').pop() || '').toLowerCase();
+    const allowedExt = ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'webm'];
+    if (!allowedExt.includes(ext)) {
+      throw new Error('Chỉ hỗ trợ file âm thanh định dạng MP3, M4A, WAV, AAC, OGG hoặc WEBM.');
+    }
+
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new Error(`File "${fileName}" vượt quá giới hạn 5MB (hiện tại: ${(file.size / (1024 * 1024)).toFixed(2)}MB).`);
+    }
+
+    const uuid = (window.CustomAssignmentShared && typeof window.CustomAssignmentShared.generateUuidV4 === 'function')
+      ? window.CustomAssignmentShared.generateUuidV4()
+      : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+        const r = (Math.random() * 16) | 0;
+        return (c === 'x' ? r : ((r & 0x3) | 0x8)).toString(16);
+      });
+
+    const filePath = `${classId}/${assignmentId}/${uuid}.${ext}`;
+    const mimeType = resolveDictationAudioMime(file, ext);
+
+    const { data: sessionData, error: sessionErr } = await db.auth.getSession();
+    const accessToken = sessionData && sessionData.session && sessionData.session.access_token;
+    if (sessionErr || !accessToken) {
+      throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tải file lên.');
+    }
+
+    const supaUrl = (window.SUPABASE_CONFIG && window.SUPABASE_CONFIG.url || '').trim().replace(/\/+$/, '');
+    const anonKey = (window.SUPABASE_CONFIG && window.SUPABASE_CONFIG.anonKey || '').trim();
+    if (!supaUrl || !anonKey) {
+      throw new Error('Chưa cấu hình kết nối Supabase.');
+    }
+
+    const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+    const endpoint = `${supaUrl}/storage/v1/object/dictation-audio/${encodedPath}`;
+
+    await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      if (typeof onRegisterCancel === 'function') {
+        onRegisterCancel(() => {
+          try { xhr.abort(); } catch (_) {}
+        });
+      }
+      xhr.open('POST', endpoint, true);
+      xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+      xhr.setRequestHeader('apikey', anonKey);
+      xhr.setRequestHeader('x-upsert', 'false');
+      xhr.setRequestHeader('Content-Type', mimeType);
+
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && typeof onProgress === 'function') {
+          const pct = Math.min(100, Math.max(0, Math.round((evt.loaded / evt.total) * 100)));
+          onProgress(pct);
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (typeof onProgress === 'function') onProgress(100);
+          resolve();
+          return;
+        }
+        let msg = `Tải file thất bại (mã ${xhr.status}).`;
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          if (parsed && (parsed.message || parsed.error)) {
+            msg = String(parsed.message || parsed.error);
+          }
+        } catch (_) {}
+        const err = new Error(msg);
+        err.statusCode = xhr.status;
+        reject(err);
+      };
+
+      xhr.onerror = () => reject(new Error('Mất kết nối mạng khi đang tải file âm thanh lên.'));
+      xhr.onabort = () => {
+        const abortErr = new Error('Đã hủy tải lên file âm thanh.');
+        abortErr.aborted = true;
+        reject(abortErr);
+      };
+
+      xhr.send(file);
+    });
+
+    return {
+      path: filePath,
+      mime: mimeType,
+      size: file.size
+    };
+  }
+
+  async function deleteDictationAudioPaths(paths = []) {
+    const db = getDb();
+    if (!db) return false;
+    const clean = [...new Set((Array.isArray(paths) ? paths : [paths]).map(p => String(p || '').trim()).filter(Boolean))];
+    if (clean.length === 0) return true;
+    const { error } = await db.storage.from('dictation-audio').remove(clean);
+    clean.forEach(p => dictationAudioUrlCache.delete(p));
+    if (error) throw error;
+    return true;
+  }
+
+  async function getDictationAudioPlayUrl(filePath) {
+    const db = getDb();
+    if (!db || !filePath) return '';
+    if (dictationAudioUrlCache.has(filePath)) {
+      const cached = dictationAudioUrlCache.get(filePath);
+      if (cached && cached.expiresAt > Date.now() + 15000) return cached.url;
+    }
+    const { data, error } = await db.storage
+      .from('dictation-audio')
+      .createSignedUrl(filePath, 600);
+    if (error || !data || !data.signedUrl) {
+      throw (error || new Error('Không lấy được đường dẫn phát âm thanh.'));
+    }
+    dictationAudioUrlCache.set(filePath, { url: data.signedUrl, expiresAt: Date.now() + 550000 });
+    return data.signedUrl;
   }
 
   async function getCustomAssignmentEditor(assignmentId) {
@@ -1358,8 +1508,25 @@ window.Admin = (function () {
   async function deleteAssignment(assignmentId) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
+
+    let dictationPaths = [];
+    try {
+      const { data: pathsData } = await db.rpc('get_assignment_dictation_audio_paths', {
+        p_assignment_id: assignmentId
+      });
+      if (Array.isArray(pathsData)) dictationPaths = pathsData;
+    } catch (_) {}
+
     const { error } = await db.from('assignments').delete().eq('id', assignmentId);
     if (error) throw error;
+
+    if (dictationPaths.length > 0) {
+      try {
+        await deleteDictationAudioPaths(dictationPaths);
+      } catch (storageErr) {
+        console.warn('Đã xóa bài tập nhưng dọn file audio nghe viết chưa hoàn tất:', storageErr);
+      }
+    }
     return true;
   }
 
@@ -2550,6 +2717,9 @@ window.Admin = (function () {
     getAssignmentSubmissions,
     getVocabulariesByPositionRange,
     upsertCustomAssignment,
+    uploadDictationAudio,
+    deleteDictationAudioPaths,
+    getDictationAudioPlayUrl,
     getCustomAssignmentEditor,
     getVocabDistractorPool,
     getCustomAssignmentResultsAndStats,

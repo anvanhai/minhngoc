@@ -474,6 +474,50 @@ window.Student = (function () {
     return data;
   }
 
+  const studentDictationAudioCache = new Map();
+
+  async function registerDictationPlay(attemptId, questionId) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+
+    const { data, error } = await db.rpc('register_dictation_play', {
+      p_attempt_id: attemptId,
+      p_question_id: questionId
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function getDictationAudioSignedUrl(audioPath, { forceRefresh = false } = {}) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const cleanPath = String(audioPath || '').trim();
+    if (!cleanPath) {
+      throw new Error('Câu hỏi chưa có file âm thanh.');
+    }
+
+    if (!forceRefresh && studentDictationAudioCache.has(cleanPath)) {
+      const cached = studentDictationAudioCache.get(cleanPath);
+      if (cached && cached.url && cached.expiresAt > Date.now() + 20000) {
+        return cached.url;
+      }
+    }
+
+    const { data, error } = await db.storage
+      .from('dictation-audio')
+      .createSignedUrl(cleanPath, 180);
+
+    if (error || !data || !data.signedUrl) {
+      throw (error || new Error('Không tạo được liên kết phát âm thanh.'));
+    }
+
+    studentDictationAudioCache.set(cleanPath, {
+      url: data.signedUrl,
+      expiresAt: Date.now() + 180 * 1000
+    });
+    return data.signedUrl;
+  }
+
   /**
    * Tải file ghi âm của học sinh lên Supabase Storage bucket 'recordings'
    * @param {Blob} audioBlob
@@ -1094,6 +1138,8 @@ window.Student = (function () {
     checkCustomQuestionImmediate,
     submitCustomAssignmentAttempt,
     getCustomAttemptResult,
+    registerDictationPlay,
+    getDictationAudioSignedUrl,
     uploadRecordingAudio,
     submitSpeakingAssignment,
     getSubmissionRecordings,

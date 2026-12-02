@@ -16,11 +16,19 @@ window.StudentCustomAssignment = (function () {
   let modalSession = {
     assignmentId: null,
     onSubmittedCallback: null,
-    timerInterval: null
+    timerInterval: null,
+    audioCleanupCallbacks: new Set()
   };
 
   function el(id) {
     return document.getElementById(id);
+  }
+
+  function stopRegisteredAudios() {
+    modalSession.audioCleanupCallbacks.forEach(fn => {
+      try { fn(); } catch (_) {}
+    });
+    modalSession.audioCleanupCallbacks.clear();
   }
 
   function clearActiveTimer() {
@@ -28,6 +36,7 @@ window.StudentCustomAssignment = (function () {
       clearInterval(modalSession.timerInterval);
       modalSession.timerInterval = null;
     }
+    stopRegisteredAudios();
   }
 
   function formatCountdown(totalSec) {
@@ -62,6 +71,7 @@ window.StudentCustomAssignment = (function () {
     questions = [],
     attemptId = null,
     initialDraft = {},
+    initialDictationPlayCounts = {},
     initialRemainingSeconds = null,
     onExit = null,
     onCompleted = null
@@ -73,6 +83,28 @@ window.StudentCustomAssignment = (function () {
     const serverChecked = (initialDraft && initialDraft._checked) ? { ...initialDraft._checked } : {};
     const answers = { ...(initialDraft || {}) };
     delete answers._checked;
+
+    const dictationStates = new Map(); // questionId -> state trình phát audio
+    const registerAudioCleanup = () => {
+      dictationStates.forEach(dState => {
+        if (dState.audio) {
+          try { dState.audio.pause(); } catch (_) {}
+          dState.audio = null;
+        }
+        dState.isPlaying = false;
+      });
+    };
+    modalSession.audioCleanupCallbacks.add(registerAudioCleanup);
+
+    function pauseActiveDictationAudios() {
+      dictationStates.forEach(dState => {
+        if (dState.audio && !dState.audio.paused) {
+          try { dState.audio.pause(); } catch (_) {}
+          dState.isPlaying = false;
+          if (dState.inFlightPlay) dState.isPausedMidPlay = true;
+        }
+      });
+    }
 
     let currentIdx = 0;
     let activeBlankFocusIdx = 0;
@@ -121,6 +153,7 @@ window.StudentCustomAssignment = (function () {
       if (q.question_type === 'translation') return String(resp.text || '').trim() !== '';
       if (q.question_type === 'word_order') return Array.isArray(resp.ordered_token_ids) && resp.ordered_token_ids.length > 0;
       if (q.question_type === 'matching') return Array.isArray(resp.matched_pairs) && resp.matched_pairs.length > 0;
+      if (q.question_type === 'dictation') return String(resp.text || '').trim() !== '';
       return false;
     }
 
@@ -231,6 +264,7 @@ window.StudentCustomAssignment = (function () {
       // Bind điều hướng
       rootContainer.querySelectorAll('.ca-nav-dot').forEach(btn => {
         btn.addEventListener('click', () => {
+          pauseActiveDictationAudios();
           currentIdx = parseInt(btn.dataset.didx, 10);
           activeBlankFocusIdx = 0;
           activeMatchLeftId = null;
@@ -242,6 +276,7 @@ window.StudentCustomAssignment = (function () {
       const prevBtn = rootContainer.querySelector('.ca-btn-prev-q');
       if (prevBtn) prevBtn.addEventListener('click', () => {
         if (currentIdx > 0) {
+          pauseActiveDictationAudios();
           currentIdx--;
           activeBlankFocusIdx = 0;
           activeMatchLeftId = null;
@@ -253,6 +288,7 @@ window.StudentCustomAssignment = (function () {
       const nextBtn = rootContainer.querySelector('.ca-btn-next-q');
       if (nextBtn) nextBtn.addEventListener('click', () => {
         if (currentIdx < questions.length - 1) {
+          pauseActiveDictationAudios();
           currentIdx++;
           activeBlankFocusIdx = 0;
           activeMatchLeftId = null;
@@ -286,14 +322,22 @@ window.StudentCustomAssignment = (function () {
       } else if (chk.is_correct) {
         cls = 'is-right';
         titleTxt = `✅ Chính xác! (+${chk.points_earned}/${q.points || 1}đ)`;
+      } else if (q.question_type === 'dictation' && Number(chk.points_earned || 0) > 0) {
+        cls = 'is-pending';
+        const pct = (chk.detail && chk.detail.accuracy_percent !== undefined) ? chk.detail.accuracy_percent : 0;
+        titleTxt = `🟡 Chính xác ${pct}% (+${chk.points_earned}/${q.points || 1}đ)`;
       }
       const expText = shared.safeStr(chk.explanation, '');
       const ansText = formatExpectedAnswerText(q, chk.answer_payload);
+      const alignHtml = (q.question_type === 'dictation' && chk.detail)
+        ? renderDictationAlignmentBlockHtml(chk.detail, true)
+        : '';
 
       box.innerHTML = `
         <div class="ca-feedback-card ${cls}">
           <div style="font-weight: 800; margin-bottom: 4px;">${shared.escapeHtml(titleTxt)}</div>
-          ${(!chk.is_correct && ansText) ? `<div style="font-size: 13px; margin-bottom: 4px;">Đáp án đúng: <strong>${shared.escapeHtml(ansText)}</strong></div>` : ''}
+          ${alignHtml}
+          ${(!chk.is_correct && ansText) ? `<div style="font-size: 13px; margin-top: 6px; margin-bottom: 4px;">Đáp án đúng: <strong>${shared.escapeHtml(ansText)}</strong></div>` : ''}
           ${expText ? `<div style="font-size: 13px; opacity: 0.95;">💡 ${shared.escapeHtml(expText)}</div>` : ''}
         </div>
       `;
@@ -648,6 +692,457 @@ window.StudentCustomAssignment = (function () {
             }
           }));
         }
+        return;
+      }
+
+      if (q.question_type === 'dictation') {
+        const typingMode = qp.typing_mode || 'hanzi';
+        const ignoreTones = Boolean(qp.ignore_pinyin_tones);
+        const val = shared.safeStr(curResp.text, '');
+        const modeHint = typingMode === 'pinyin'
+          ? (ignoreTones ? '🔤 Gõ phiên âm Pinyin (không bắt buộc dấu thanh)' : '🔤 Gõ phiên âm Pinyin (có dấu thanh hoặc ü / v / u:)')
+          : (typingMode === 'both'
+            ? '🀄 Hoặc gõ Chữ Hán hoặc Pinyin (hệ thống chấm theo bên đúng hơn)'
+            : '🀄 Gõ lại bằng Chữ Hán (hỗ trợ bàn phím Pinyin IME)');
+        const placeholderTxt = typingMode === 'pinyin'
+          ? 'Nghe và gõ phiên âm Pinyin vào đây...'
+          : (typingMode === 'both' ? 'Nghe và gõ Chữ Hán hoặc Pinyin...' : 'Nghe và gõ lại câu tiếng Trung...');
+
+        // 1) LUÔN dựng khung trình phát + ô gõ đáp án trước, độc lập hoàn toàn với lỗi audio
+        bodyHost.innerHTML = `
+          <div id="ca-dict-player-host" class="ca-dict-player-card"></div>
+          <div class="ca-dict-input-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+              <span class="import-badge-pill">${shared.escapeHtml(modeHint)}</span>
+              <span style="font-size: 11.5px; color: var(--text-muted);">Không bắt buộc dấu câu hay khoảng trắng</span>
+            </div>
+            <textarea
+              class="form-control ca-dict-textarea"
+              id="ca-dict-answer-input"
+              rows="3"
+              lang="zh-Hans"
+              placeholder="${shared.escapeHtml(placeholderTxt)}"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              ${isLocked ? 'disabled' : ''}
+            >${shared.escapeHtml(val)}</textarea>
+          </div>
+        `;
+
+        // Gắn sự kiện ô gõ ngay lập tức trước mọi xử lý âm thanh
+        if (!isLocked) {
+          const ta = bodyHost.querySelector('#ca-dict-answer-input');
+          if (ta) {
+            ta.addEventListener('input', () => {
+              answers[q.id] = { text: ta.value };
+              scheduleDraftSave(false);
+            });
+          }
+        }
+
+        // 2) Bọc toàn bộ logic trình phát âm thanh trong try/catch
+        const playerHost = bodyHost.querySelector('#ca-dict-player-host');
+        if (!playerHost) return;
+
+        const renderAudioErrorBox = (customMsg) => {
+          const msg = customMsg || 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.';
+          playerHost.innerHTML = `
+            <div class="ca-dict-error-box">
+              <span>❌ ${shared.escapeHtml(msg)}</span>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-ca-dict-retry-audio">🔄 Thử lại</button>
+            </div>
+          `;
+          const retryBtn = playerHost.querySelector('#btn-ca-dict-retry-audio');
+          if (retryBtn) {
+            retryBtn.addEventListener('click', () => {
+              const st = dictationStates.get(q.id);
+              if (st) {
+                st.errorMsg = '';
+                st.signedUrl = '';
+                st.signedUrlExpiresAt = 0;
+              }
+              void prepareAndRenderPlayer({ forceRefresh: true });
+            });
+          }
+        };
+
+        try {
+          const rawSpeeds = Array.isArray(qp.playback_speeds)
+            ? qp.playback_speeds.map(Number).filter(s => shared.DICTATION_SPEEDS.includes(s))
+            : [];
+          const speeds = rawSpeeds.length > 0 ? rawSpeeds : [0.75, 1];
+          const rawMax = (qp.max_plays === '' || qp.max_plays === null || qp.max_plays === undefined) ? 3 : parseInt(qp.max_plays, 10);
+          const maxPlays = (Number.isInteger(rawMax) && rawMax >= 0) ? rawMax : 3;
+
+          let dState = dictationStates.get(q.id);
+          if (!dState) {
+            const initCount = (mode === 'live' && initialDictationPlayCounts && Number.isFinite(Number(initialDictationPlayCounts[q.id])))
+              ? Math.max(0, parseInt(initialDictationPlayCounts[q.id], 10))
+              : 0;
+            dState = {
+              playsUsed: initCount,
+              maxPlays,
+              selectedSpeed: speeds.includes(1) ? 1 : speeds[0],
+              inFlightPlay: false,
+              isPausedMidPlay: false,
+              isPlaying: false,
+              audio: null,
+              currentTime: 0,
+              duration: Number.isFinite(Number(qp.audio_duration_sec)) ? Number(qp.audio_duration_sec) : 0,
+              signedUrl: '',
+              signedUrlExpiresAt: 0,
+              loadingUrl: false,
+              registeringPlay: false,
+              errorMsg: '',
+              inlineNotice: ''
+            };
+            dictationStates.set(q.id, dState);
+          } else {
+            dState.maxPlays = maxPlays;
+            if (!speeds.includes(dState.selectedSpeed)) {
+              dState.selectedSpeed = speeds.includes(1) ? 1 : speeds[0];
+            }
+          }
+
+          const fetchSignedAudioUrl = async (forceRefresh = false) => {
+            const audioPath = shared.safeStr(qp.audio_path, '');
+            if (!audioPath) {
+              throw new Error('Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.');
+            }
+            if (!forceRefresh && dState.signedUrl && dState.signedUrlExpiresAt > Date.now() + 15000) {
+              return dState.signedUrl;
+            }
+            let url = '';
+            if (mode === 'preview' && window.Admin && typeof window.Admin.getDictationAudioPlayUrl === 'function') {
+              url = await window.Admin.getDictationAudioPlayUrl(audioPath);
+              dState.signedUrlExpiresAt = Date.now() + 540000;
+            } else if (window.Student && typeof window.Student.getDictationAudioSignedUrl === 'function') {
+              url = await window.Student.getDictationAudioSignedUrl(audioPath, { forceRefresh });
+              dState.signedUrlExpiresAt = Date.now() + 160000;
+            } else {
+              throw new Error('Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.');
+            }
+            if (!url) {
+              throw new Error('Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.');
+            }
+            dState.signedUrl = url;
+            return url;
+          };
+
+          const attachAudioElement = (url) => {
+            if (dState.audio && dState.audio.datasetUrl === url) return dState.audio;
+            if (dState.audio) {
+              try { dState.audio.pause(); } catch (_) {}
+            }
+            const audio = new Audio();
+            audio.preload = 'auto';
+            audio.setAttribute('playsinline', '');
+            audio.datasetUrl = url;
+            audio.src = url;
+            audio.playbackRate = dState.selectedSpeed;
+
+            audio.addEventListener('loadedmetadata', () => {
+              if (Number.isFinite(audio.duration) && audio.duration > 0) {
+                dState.duration = audio.duration;
+                updateProgressDom();
+              }
+            });
+            audio.addEventListener('timeupdate', () => {
+              dState.currentTime = Number(audio.currentTime || 0);
+              if (Number.isFinite(audio.duration) && audio.duration > 0) {
+                dState.duration = audio.duration;
+              }
+              updateProgressDom();
+            });
+            audio.addEventListener('play', () => {
+              dState.isPlaying = true;
+              dState.inlineNotice = '';
+              audio.playbackRate = dState.selectedSpeed;
+              renderPlayerDom();
+            });
+            audio.addEventListener('pause', () => {
+              if (!audio.ended) {
+                dState.isPlaying = false;
+                if (dState.inFlightPlay) dState.isPausedMidPlay = true;
+                renderPlayerDom();
+              }
+            });
+            audio.addEventListener('ended', () => {
+              dState.isPlaying = false;
+              dState.inFlightPlay = false;
+              dState.isPausedMidPlay = false;
+              dState.currentTime = 0;
+              renderPlayerDom();
+            });
+            audio.addEventListener('error', () => {
+              dState.isPlaying = false;
+              dState.inFlightPlay = false;
+              dState.isPausedMidPlay = false;
+              dState.signedUrl = '';
+              dState.signedUrlExpiresAt = 0;
+              dState.errorMsg = 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.';
+              renderPlayerDom();
+            });
+
+            dState.audio = audio;
+            return audio;
+          };
+
+          const updateProgressDom = () => {
+            if (!bodyHost.contains(playerHost)) return;
+            const fill = playerHost.querySelector('.ca-dict-progress-fill');
+            const timeLbl = playerHost.querySelector('.ca-dict-time-label');
+            const dur = dState.duration > 0 ? dState.duration : 0;
+            const cur = Math.min(dur || dState.currentTime, dState.currentTime || 0);
+            const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+            if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+            if (timeLbl) {
+              timeLbl.textContent = `${shared.formatDurationSec(cur)} / ${shared.formatDurationSec(dur || qp.audio_duration_sec)}`;
+            }
+          };
+
+          const renderPlayerDom = () => {
+            if (!bodyHost.contains(playerHost)) return;
+            if (dState.errorMsg) {
+              renderAudioErrorBox(dState.errorMsg);
+              return;
+            }
+
+            const maxP = dState.maxPlays;
+            const remaining = maxP > 0 ? Math.max(0, maxP - dState.playsUsed) : null;
+            const canStartNewPlay = !isLocked && (mode === 'mistake_review' || maxP === 0 || dState.playsUsed < maxP);
+            const isUnlimited = mode === 'mistake_review' || maxP === 0;
+
+            let badgeText = '🔊 Nghe không giới hạn';
+            let badgeExhausted = false;
+            if (!isUnlimited) {
+              if (dState.inFlightPlay && remaining === 0) {
+                badgeText = '🎧 Đang ở lượt nghe cuối (tạm dừng vẫn nghe tiếp được)';
+              } else if (remaining === 0) {
+                badgeText = `🔒 Còn 0 / ${maxP} lần nghe`;
+                badgeExhausted = true;
+              } else {
+                badgeText = `🎧 Còn ${remaining} / ${maxP} lần nghe`;
+              }
+            }
+
+            const playBtnDisabled = isLocked || dState.loadingUrl || dState.registeringPlay || (!dState.inFlightPlay && !canStartNewPlay);
+            const replayBtnDisabled = isLocked || dState.loadingUrl || dState.registeringPlay || !canStartNewPlay;
+
+            let playLabel = '▶️ Phát';
+            if (dState.loadingUrl) playLabel = '⏳ Đang tải âm thanh...';
+            else if (dState.registeringPlay) playLabel = '⏳ Đang mở lượt nghe...';
+            else if (dState.isPlaying) playLabel = '⏸️ Tạm dừng';
+            else if (dState.inFlightPlay && dState.isPausedMidPlay) playLabel = '▶️ Tiếp tục';
+            else if (!canStartNewPlay) playLabel = '🔒 Hết lượt nghe';
+
+            const dur = dState.duration > 0 ? dState.duration : (Number(qp.audio_duration_sec) || 0);
+            const cur = Math.min(dur || dState.currentTime, dState.currentTime || 0);
+            const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+
+            playerHost.innerHTML = `
+              <div class="ca-dict-player-top">
+                <span style="font-size: 13px; font-weight: 700; color: var(--text-main);">🎧 Trình phát âm thanh</span>
+                <span class="ca-dict-plays-badge ${badgeExhausted ? 'is-exhausted' : ''}">${shared.escapeHtml(badgeText)}</span>
+              </div>
+
+              <div class="ca-dict-controls-row">
+                <button type="button" class="btn btn-primary ca-dict-play-btn" id="btn-ca-dict-play" ${playBtnDisabled ? 'disabled' : ''}>
+                  ${shared.escapeHtml(playLabel)}
+                </button>
+                <button type="button" class="btn btn-outline ca-dict-replay-btn" id="btn-ca-dict-replay" ${replayBtnDisabled ? 'disabled' : ''} title="Bắt đầu lượt nghe mới từ đầu">
+                  🔁 Nghe lại từ đầu
+                </button>
+              </div>
+
+              <div class="ca-dict-progress-wrap">
+                <div class="ca-dict-progress-track" aria-hidden="true">
+                  <div class="ca-dict-progress-fill" style="width: ${pct.toFixed(1)}%;"></div>
+                </div>
+                <span class="ca-dict-time-label">${shared.escapeHtml(shared.formatDurationSec(cur))} / ${shared.escapeHtml(shared.formatDurationSec(dur))}</span>
+              </div>
+
+              <div class="ca-dict-speed-row">
+                <div class="ca-dict-speed-group">
+                  <span style="font-size: 12px; font-weight: 700; color: var(--text-muted);">Tốc độ:</span>
+                  ${speeds.map(sp => `
+                    <button type="button" class="ca-dict-speed-btn ${Number(dState.selectedSpeed) === sp ? 'is-active' : ''}" data-speed="${sp}" ${isLocked ? 'disabled' : ''}>
+                      ${sp}x
+                    </button>
+                  `).join('')}
+                </div>
+                ${dState.inlineNotice ? `<span style="font-size: 12px; color: var(--warning); font-weight: 600;">${shared.escapeHtml(dState.inlineNotice)}</span>` : ''}
+              </div>
+            `;
+
+            const playBtn = playerHost.querySelector('#btn-ca-dict-play');
+            if (playBtn) {
+              playBtn.addEventListener('click', () => {
+                if (dState.inFlightPlay && dState.audio && !dState.audio.ended) {
+                  if (dState.isPlaying) {
+                    dState.audio.pause();
+                    return;
+                  }
+                  // Tiếp tục phát đoạn đang tạm dừng -> KHÔNG gọi register_dictation_play
+                  dState.audio.playbackRate = dState.selectedSpeed;
+                  dState.audio.play().catch(playErr => {
+                    console.warn('Lỗi tiếp tục phát âm thanh:', playErr);
+                    dState.inlineNotice = 'Chạm lại nút Tiếp tục để phát âm thanh.';
+                    renderPlayerDom();
+                  });
+                  return;
+                }
+                void beginNewPlay();
+              });
+            }
+
+            const replayBtn = playerHost.querySelector('#btn-ca-dict-replay');
+            if (replayBtn) {
+              replayBtn.addEventListener('click', () => {
+                if (dState.audio) {
+                  try { dState.audio.pause(); } catch (_) {}
+                }
+                dState.inFlightPlay = false;
+                dState.isPausedMidPlay = false;
+                dState.isPlaying = false;
+                dState.currentTime = 0;
+                void beginNewPlay();
+              });
+            }
+
+            playerHost.querySelectorAll('.ca-dict-speed-btn').forEach(btn => {
+              btn.addEventListener('click', () => {
+                const sp = Number(btn.dataset.speed);
+                if (!speeds.includes(sp)) return;
+                dState.selectedSpeed = sp;
+                if (dState.audio) {
+                  dState.audio.playbackRate = sp;
+                }
+                renderPlayerDom();
+              });
+            });
+          };
+
+          const beginNewPlay = async () => {
+            if (dState.registeringPlay || dState.loadingUrl || isLocked) return;
+            const maxP = dState.maxPlays;
+            if (mode !== 'mistake_review' && maxP > 0 && dState.playsUsed >= maxP) {
+              dState.inFlightPlay = false;
+              renderPlayerDom();
+              return;
+            }
+
+            dState.inlineNotice = '';
+            dState.errorMsg = '';
+
+            try {
+              const needRefresh = !dState.signedUrl || dState.signedUrlExpiresAt <= Date.now() + 15000;
+              if (needRefresh) {
+                dState.loadingUrl = true;
+                renderPlayerDom();
+                const freshUrl = await fetchSignedAudioUrl(true);
+                dState.loadingUrl = false;
+                attachAudioElement(freshUrl);
+              } else if (!dState.audio) {
+                attachAudioElement(dState.signedUrl);
+              }
+
+              // Đếm lượt nghe phía server cho live attempt
+              if (mode === 'live' && attemptId) {
+                dState.registeringPlay = true;
+                renderPlayerDom();
+                const reg = await window.Student.registerDictationPlay(attemptId, q.id);
+                dState.registeringPlay = false;
+                if (reg && typeof reg.plays_used === 'number') {
+                  dState.playsUsed = reg.plays_used;
+                }
+                if (reg && reg.allowed === false) {
+                  dState.inFlightPlay = false;
+                  dState.isPausedMidPlay = false;
+                  dState.inlineNotice = 'Bạn đã dùng hết số lần nghe cho câu này.';
+                  renderPlayerDom();
+                  return;
+                }
+              } else if (mode === 'preview') {
+                dState.playsUsed += 1;
+              }
+
+              dState.inFlightPlay = true;
+              dState.isPausedMidPlay = false;
+              dState.currentTime = 0;
+              if (dState.audio) {
+                try { dState.audio.currentTime = 0; } catch (_) {}
+                dState.audio.playbackRate = dState.selectedSpeed;
+                try {
+                  await dState.audio.play();
+                } catch (playErr) {
+                  if (playErr && playErr.name === 'NotAllowedError') {
+                    // iOS Safari chặn play sau await -> giữ nguyên lượt đã đếm để học viên chạm Tiếp tục phát đồng bộ
+                    dState.isPlaying = false;
+                    dState.isPausedMidPlay = true;
+                    dState.inlineNotice = 'Chạm nút "▶️ Tiếp tục" để phát âm thanh (đã giữ lượt).';
+                    renderPlayerDom();
+                    return;
+                  }
+                  throw playErr;
+                }
+              }
+            } catch (err) {
+              console.error('Lỗi phát âm thanh Nghe viết:', err);
+              dState.loadingUrl = false;
+              dState.registeringPlay = false;
+              if (!dState.inFlightPlay) {
+                dState.errorMsg = (shared && typeof shared.formatRpcError === 'function')
+                  ? shared.formatRpcError(err, 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.')
+                  : 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.';
+              } else {
+                dState.isPlaying = false;
+                dState.isPausedMidPlay = true;
+                dState.inlineNotice = 'Không phát được âm thanh, bấm Tiếp tục hoặc Thử lại.';
+              }
+              renderPlayerDom();
+            }
+          };
+
+          const prepareAndRenderPlayer = async ({ forceRefresh = false } = {}) => {
+            if (!shared.safeStr(qp.audio_path, '')) {
+              dState.errorMsg = 'Câu hỏi này thiếu file âm thanh. Vui lòng báo giáo viên kiểm tra lại!';
+              renderPlayerDom();
+              return;
+            }
+            try {
+              if (!dState.signedUrl || forceRefresh || dState.signedUrlExpiresAt <= Date.now() + 15000) {
+                dState.loadingUrl = true;
+                renderPlayerDom();
+                const url = await fetchSignedAudioUrl(forceRefresh);
+                dState.loadingUrl = false;
+                attachAudioElement(url);
+              } else if (!dState.audio) {
+                attachAudioElement(dState.signedUrl);
+              }
+              renderPlayerDom();
+            } catch (err) {
+              console.error('Lỗi tải signed URL audio nghe viết:', err);
+              dState.loadingUrl = false;
+              dState.errorMsg = 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.';
+              renderPlayerDom();
+            }
+          };
+
+          renderPlayerDom();
+          if (!dState.signedUrl || dState.signedUrlExpiresAt <= Date.now() + 15000) {
+            void prepareAndRenderPlayer({ forceRefresh: false });
+          } else if (!dState.audio) {
+            attachAudioElement(dState.signedUrl);
+            renderPlayerDom();
+          }
+        } catch (outerErr) {
+          console.error('Lỗi khởi tạo trình phát Nghe viết:', outerErr);
+          renderAudioErrorBox('Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.');
+        }
+        return;
       }
     }
 
@@ -798,6 +1293,44 @@ window.StudentCustomAssignment = (function () {
     renderFrame();
   }
 
+  function renderDictationAlignmentBlockHtml(detail, canReveal) {
+    const shared = S();
+    const d = (detail && typeof detail === 'object') ? detail : {};
+    const align = Array.isArray(d.alignment) ? d.alignment : [];
+    if (align.length === 0) return '';
+
+    const tokensHtml = align.map(tok => {
+      if (!tok || typeof tok !== 'object') return '';
+      if (tok.op === 'match' || tok.op === 'ok') {
+        return `<span class="ca-align-tok is-match">${shared.escapeHtml(tok.ch || '')}</span>`;
+      }
+      if (tok.op === 'wrong') {
+        return `<span class="ca-align-tok is-sub">${shared.escapeHtml(tok.ch || '')}</span>`;
+      }
+      if (tok.op === 'sub') {
+        return `<span class="ca-align-tok is-sub" title="Bạn gõ: ${shared.escapeHtml(tok.got || '')} · Đúng: ${shared.escapeHtml(tok.ch || '')}">${shared.escapeHtml(tok.got || '')}</span>`;
+      }
+      if (tok.op === 'del') {
+        if (!canReveal) return '';
+        return `<span class="ca-align-tok is-del" title="Thiếu chữ: ${shared.escapeHtml(tok.ch || '')}">·</span>`;
+      }
+      if (tok.op === 'ins') {
+        return `<span class="ca-align-tok is-ins" title="Dư ký tự">${shared.escapeHtml(tok.got || '')}</span>`;
+      }
+      return '';
+    }).join('');
+
+    return `
+      <div class="ca-dict-alignment-box">${tokensHtml || '<span style="color: var(--text-muted); font-size: 13px;">(Trống)</span>'}</div>
+      <div class="ca-dict-legend">
+        <span><span class="ca-align-tok is-match">Xanh</span>: đúng</span>
+        <span><span class="ca-align-tok is-sub">Đỏ gạch</span>: sai</span>
+        ${canReveal ? '<span><span class="ca-align-tok is-del">·</span>: thiếu chữ</span>' : ''}
+        <span><span class="ca-align-tok is-ins">Gạch ngang</span>: thừa</span>
+      </div>
+    `;
+  }
+
   function formatExpectedAnswerText(q, ans) {
     const shared = S();
     if (!ans) return '';
@@ -823,6 +1356,11 @@ window.StudentCustomAssignment = (function () {
     if (q.question_type === 'matching') {
       return (ans.pairs || []).map(p => `${shared.safeStr(p.left_text)} → ${shared.safeStr(p.right_text)}`).join('; ');
     }
+    if (q.question_type === 'dictation') {
+      const mode = qp.typing_mode || 'hanzi';
+      if (mode === 'pinyin') return shared.safeStr(ans.script_pinyin, shared.safeStr(ans.script_hanzi, ''));
+      return shared.safeStr(ans.script_hanzi, '');
+    }
     return '';
   }
 
@@ -841,6 +1379,9 @@ window.StudentCustomAssignment = (function () {
       return (resp.values || []).filter(v => String(v || '').trim() !== '').join(' | ') || 'Chưa điền';
     }
     if (it.question_type === 'translation') {
+      return shared.safeStr(resp.text, 'Chưa trả lời');
+    }
+    if (it.question_type === 'dictation') {
       return shared.safeStr(resp.text, 'Chưa trả lời');
     }
     if (it.question_type === 'word_order') {
@@ -912,9 +1453,58 @@ window.StudentCustomAssignment = (function () {
         <div style="display: flex; flex-direction: column; gap: 10px;">
           ${items.map(it => {
             const tMeta = shared.QUESTION_TYPES[it.question_type] || { icon: '❓', shortLabel: it.question_type };
+            const isDict = it.question_type === 'dictation';
+            const accPct = (it.detail && it.detail.accuracy_percent !== undefined && it.detail.accuracy_percent !== null)
+              ? Number(it.detail.accuracy_percent)
+              : null;
+
             let stBadge = '<span class="import-badge-pill is-warn">⏳ Chờ chấm</span>';
-            if (it.is_correct === true) stBadge = `<span class="import-badge-pill is-highlight">✅ Đúng (+${it.points_earned}đ)</span>`;
-            else if (it.is_correct === false) stBadge = `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ Sai (${it.points_earned}/${it.points}đ)</span>`;
+            if (it.is_correct === true) {
+              stBadge = `<span class="import-badge-pill is-highlight">✅ ${isDict ? 'Chính xác 100%' : 'Đúng'} (+${it.points_earned}đ)</span>`;
+            } else if (isDict && Number(it.points_earned || 0) > 0) {
+              stBadge = `<span class="import-badge-pill is-warn">🟡 Chính xác ${accPct ?? 0}% (${it.points_earned}/${it.points}đ)</span>`;
+            } else if (it.is_correct === false) {
+              stBadge = `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ ${isDict && accPct !== null ? `Sai · ${accPct}%` : 'Sai'} (${it.points_earned}/${it.points}đ)</span>`;
+            }
+
+            if (isDict) {
+              const qp = it.question_payload || {};
+              const ans = resultData.can_reveal_answers ? (it.answer_payload || {}) : null;
+              const exp = resultData.can_reveal_answers ? shared.safeStr(it.explanation, '') : '';
+              const alignBlock = renderDictationAlignmentBlockHtml(it.detail, Boolean(resultData.can_reveal_answers));
+              const audioPath = shared.safeStr(qp.audio_path, '');
+              const variants = (ans && Array.isArray(ans.accepted_variants)) ? ans.accepted_variants.filter(Boolean) : [];
+
+              return `
+                <div style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                    <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
+                    ${stBadge}
+                  </div>
+                  <div style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
+                  <div style="font-size: 12.5px; color: var(--text-muted); margin-bottom: 2px;">Bài bạn đã gõ:</div>
+                  ${alignBlock || `<div style="font-size: 13px; color: var(--text-main);"><strong>${shared.escapeHtml(formatStudentItemRespText(it))}</strong></div>`}
+
+                  ${resultData.can_reveal_answers ? `
+                    <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color); display: flex; flex-direction: column; gap: 4px;">
+                      ${ans && ans.script_hanzi ? `<div style="font-size: 13.5px; color: var(--success);"><strong>Script chuẩn:</strong> ${shared.escapeHtml(ans.script_hanzi)}</div>` : ''}
+                      ${variants.length > 0 ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Đáp án thay thế:</strong> ${shared.escapeHtml(variants.join(' / '))}</div>` : ''}
+                      ${ans && ans.script_pinyin ? `<div style="font-size: 12.5px; color: var(--text-main);"><strong>Phiên âm:</strong> ${shared.escapeHtml(ans.script_pinyin)}</div>` : ''}
+                      ${ans && ans.meaning_vi ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Nghĩa:</strong> ${shared.escapeHtml(ans.meaning_vi)}</div>` : ''}
+                      ${exp ? `<div style="font-size: 12.5px; color: var(--text-muted);">💡 ${shared.escapeHtml(exp)}</div>` : ''}
+                      ${audioPath ? `
+                        <div class="ca-dict-res-audio-wrap" style="margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                          <button type="button" class="btn btn-outline btn-sm ca-dict-res-replay-btn" data-audio-path="${shared.escapeHtml(audioPath)}">🔊 Nghe lại âm thanh</button>
+                          <div class="ca-dict-res-audio-slot" style="flex: 1 1 200px;"></div>
+                        </div>
+                      ` : ''}
+                    </div>
+                  ` : ''}
+
+                  ${it.teacher_feedback ? `<div style="font-size: 12.5px; color: var(--primary); margin-top: 6px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(it.teacher_feedback)}</div>` : ''}
+                </div>
+              `;
+            }
 
             const yourAns = formatStudentItemRespText(it);
             const rightAns = resultData.can_reveal_answers ? formatExpectedAnswerText(it, it.answer_payload) : '';
@@ -937,6 +1527,40 @@ window.StudentCustomAssignment = (function () {
         </div>
       </div>
     `;
+
+    // Nghe lại âm thanh ở màn hình kết quả (không tính vào lượt nghe)
+    container.querySelectorAll('.ca-dict-res-replay-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const audioPath = btn.dataset.audioPath;
+        const wrap = btn.closest('.ca-dict-res-audio-wrap');
+        const slot = wrap && wrap.querySelector('.ca-dict-res-audio-slot');
+        if (!audioPath || !slot) return;
+        try {
+          btn.disabled = true;
+          btn.textContent = '⏳ Đang tải...';
+          let url = '';
+          if (isPreview && window.Admin && typeof window.Admin.getDictationAudioPlayUrl === 'function') {
+            url = await window.Admin.getDictationAudioPlayUrl(audioPath);
+          } else if (window.Student && typeof window.Student.getDictationAudioSignedUrl === 'function') {
+            url = await window.Student.getDictationAudioSignedUrl(audioPath);
+          }
+          if (!url) throw new Error('Không lấy được đường dẫn âm thanh.');
+          btn.style.display = 'none';
+          slot.innerHTML = `<audio controls autoplay preload="auto" playsinline src="${shared.escapeHtml(url)}" style="width: 100%; height: 38px;"></audio>`;
+          const audioEl = slot.querySelector('audio');
+          if (audioEl) {
+            modalSession.audioCleanupCallbacks.add(() => {
+              try { audioEl.pause(); audioEl.src = ''; } catch (_) {}
+            });
+          }
+        } catch (err) {
+          console.error('Lỗi tải âm thanh nghe lại:', err);
+          btn.disabled = false;
+          btn.textContent = '🔄 Thử nghe lại';
+          slot.innerHTML = `<span style="font-size: 12px; color: var(--danger);">Không tải được âm thanh.</span>`;
+        }
+      });
+    });
 
     const wrongBtn = container.querySelector('#btn-ca-review-wrong');
     if (wrongBtn) {
@@ -1157,6 +1781,7 @@ window.StudentCustomAssignment = (function () {
             questions: startedSession.questions,
             attemptId: att.id,
             initialDraft: att.draft_answers || {},
+            initialDictationPlayCounts: att.dictation_play_counts || {},
             initialRemainingSeconds: att.remaining_seconds,
             onCompleted: () => {
               if (typeof modalSession.onSubmittedCallback === 'function') {

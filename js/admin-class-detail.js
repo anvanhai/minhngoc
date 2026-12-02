@@ -1359,7 +1359,12 @@ document.addEventListener('DOMContentLoaded', async function () {
   });
 
   document.querySelectorAll('[data-close="modal-create-assignment"]').forEach(btn => {
-    btn.addEventListener('click', () => { modalCreateAssignment.classList.remove('active'); });
+    btn.addEventListener('click', () => {
+      modalCreateAssignment.classList.remove('active');
+      if (window.AdminCustomAssignment && typeof window.AdminCustomAssignment.cleanupUnsavedAudio === 'function') {
+        void window.AdminCustomAssignment.cleanupUnsavedAudio();
+      }
+    });
   });
 
   // Modal Xem nộp bài tập

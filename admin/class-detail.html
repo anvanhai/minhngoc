@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Chi tiết Lớp học — Admin Minh Ngọc HSK</title>
-  <link rel="stylesheet" href="../css/style.css?v=6.3">
+  <link rel="stylesheet" href="../css/style.css?v=6.5">
   <script>
     (function(){
       try {
@@ -781,6 +781,9 @@
                 <div class="ca-toolbar-utility-btns">
                   <button type="button" id="btn-ca-collapse-all" class="btn btn-outline btn-sm ca-toolbar-util-btn" disabled>Thu gọn tất cả</button>
                   <button type="button" id="btn-ca-expand-all" class="btn btn-outline btn-sm ca-toolbar-util-btn" disabled>Mở tất cả</button>
+                  <button type="button" id="btn-ca-open-bulk-dictation" class="btn btn-outline btn-sm ca-toolbar-util-btn">
+                    📥 Thêm nhanh Nghe viết
+                  </button>
                   <button type="button" id="btn-ca-open-vocab-gen" class="btn btn-primary btn-sm ca-toolbar-util-btn">
                     ⚡ Tạo nhanh từ Từ vựng (Quizlet)
                   </button>
@@ -794,6 +797,7 @@
                 <button type="button" class="btn btn-outline btn-sm btn-ca-add-q" data-qtype="translation">🌐 + Dịch câu</button>
                 <button type="button" class="btn btn-outline btn-sm btn-ca-add-q" data-qtype="word_order">🧩 + Sắp xếp từ</button>
                 <button type="button" class="btn btn-outline btn-sm btn-ca-add-q" data-qtype="matching">🔗 + Nối cặp</button>
+                <button type="button" class="btn btn-outline btn-sm btn-ca-add-q" data-qtype="dictation">🎧 + Nghe viết</button>
               </div>
 
               <div id="ca-builder-nav-strip" class="ca-builder-nav-strip" style="display: none;">
@@ -999,6 +1003,74 @@
       <div class="modal-footer ca-modal-footer">
         <button type="button" class="btn btn-secondary" data-close="modal-ca-vocab-generator">Đóng</button>
         <button type="button" id="btn-ca-gen-commit" class="btn btn-primary" disabled>➕ Thêm (0) câu vào bài tập</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: THÊM NHANH NHIỀU CÂU NGHE VIẾT -->
+  <div id="modal-ca-bulk-dictation" class="modal-overlay ca-modal-overlay">
+    <div class="modal-card ca-modal-card ca-gen-modal-card">
+      <div class="modal-header ca-modal-header">
+        <div>
+          <h3 class="modal-title">📥 Thêm Nhanh Nhiều Câu Nghe Viết</h3>
+          <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 2px;">Chọn nhiều file âm thanh (tự sắp theo tên file) và dán danh sách script tương ứng từng dòng</div>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-ca-bulk-dictation">&times;</button>
+      </div>
+      <div class="modal-body ca-modal-body">
+        <div id="ca-bulk-dict-alert" class="alert"></div>
+
+        <div class="ca-dict-bulk-grid">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="ca-bulk-dict-files">1. Chọn nhiều file âm thanh (tối đa 5MB/file) *</label>
+            <input type="file" id="ca-bulk-dict-files" class="form-control" accept=".mp3,.m4a,.wav,.aac,.ogg,.webm,audio/*" multiple style="padding: 8px;">
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
+              Khuyến nghị MP3, M4A, WAV, AAC. Hệ thống tự sắp xếp file theo thứ tự tên file tăng dần.
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="ca-bulk-dict-scripts">2. Dán danh sách script chữ Hán (mỗi dòng 1 câu, tối đa 400 ký tự/dòng) *</label>
+            <textarea id="ca-bulk-dict-scripts" class="form-control" rows="6" placeholder="今天天气很好&#10;你明天去哪里？&#10;我喜欢学汉语" style="font-size: 14px; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;"></textarea>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; padding: 12px; background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: var(--radius-sm); margin: 12px 0;">
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Chế độ gõ mặc định:</label>
+            <select id="ca-bulk-dict-mode" class="form-control" style="height: 36px; font-size: 13px;">
+              <option value="hanzi" selected>Chữ Hán (Mặc định)</option>
+              <option value="pinyin">Pinyin (nhớ nhập pinyin sau khi tạo)</option>
+              <option value="both">Cả hai (nhớ nhập pinyin sau khi tạo)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Số lần nghe tối đa (0 = vô hạn):</label>
+            <input type="number" id="ca-bulk-dict-max-plays" class="form-control" min="0" max="50" value="3" style="height: 36px; font-size: 13px;">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Điểm mỗi câu:</label>
+            <input type="number" id="ca-bulk-dict-points" class="form-control" step="0.5" min="0.5" max="100" value="1" style="height: 36px; font-size: 13px;">
+          </div>
+        </div>
+
+        <div id="ca-bulk-dict-match-status" style="font-size: 13px; font-weight: 700; margin-bottom: 8px; color: var(--text-muted);">
+          Chưa chọn file và script.
+        </div>
+
+        <div id="ca-bulk-dict-preview" class="ca-dict-bulk-preview"></div>
+
+        <div id="ca-bulk-dict-progress-wrap" style="display: none; margin-top: 12px; padding: 12px; background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: var(--radius-sm);">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 700;">
+            <span id="ca-bulk-dict-progress-label">Đang tải lên 0/0...</span>
+            <button type="button" id="btn-ca-bulk-dict-cancel-upload" class="btn btn-outline btn-sm" style="color: var(--danger); border-color: var(--danger-border);">✖ Hủy tải lên</button>
+          </div>
+          <div class="ca-upload-progress-track"><div id="ca-bulk-dict-progress-bar" class="ca-upload-progress-fill" style="width: 0%;"></div></div>
+        </div>
+      </div>
+      <div class="modal-footer ca-modal-footer">
+        <button type="button" class="btn btn-secondary" data-close="modal-ca-bulk-dictation">Đóng</button>
+        <button type="button" id="btn-ca-bulk-dict-submit" class="btn btn-primary" disabled>🎧 Tải lên &amp; Tạo (0) câu Nghe viết</button>
       </div>
     </div>
   </div>
@@ -1458,11 +1530,11 @@
   <script src="../js/config.js?v=4.0"></script>
   <script src="../js/db.js?v=4.0"></script>
   <script src="../js/auth.js?v=4.0"></script>
-  <script src="../js/admin.js?v=8.3"></script>
-  <script src="../js/student.js?v=8.2"></script>
-  <script src="../js/custom-assignment-shared.js?v=1.2"></script>
-  <script src="../js/student-custom-assignment.js?v=1.2"></script>
-  <script src="../js/admin-custom-assignment.js?v=1.3"></script>
-  <script src="../js/admin-class-detail.js?v=9.2"></script>
+  <script src="../js/admin.js?v=8.4"></script>
+  <script src="../js/student.js?v=9.1"></script>
+  <script src="../js/custom-assignment-shared.js?v=1.4"></script>
+  <script src="../js/student-custom-assignment.js?v=1.3"></script>
+  <script src="../js/admin-custom-assignment.js?v=1.6"></script>
+  <script src="../js/admin-class-detail.js?v=9.3"></script>
 </body>
 </html>

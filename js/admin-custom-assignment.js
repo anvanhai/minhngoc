@@ -14,13 +14,120 @@ window.AdminCustomAssignment = (function () {
     lessons: [],
     onSavedCallback: null,
     editingAssignmentId: null,
+    draftAssignmentId: null,
     questionsLocked: false,
     attemptCount: 0,
     alreadyPublished: false,
     step: 1,
     questions: [],
-    collapsedSet: new WeakSet()
+    collapsedSet: new WeakSet(),
+    sessionUploadedPaths: new Set(),
+    pendingDeletePaths: new Set(),
+    dictAudioUrlMap: new Map()
   };
+
+  const dictUploadTasks = new WeakMap(); // questionObj -> { pct, cancelFn, errorMsg, warningMsg, fileName }
+
+  function isAudioPathUsedElsewhere(audioPath, excludeQuestion = null) {
+    if (!audioPath) return false;
+    return state.questions.some(q => q !== excludeQuestion && q && q.question_type === 'dictation' && q.question_payload && q.question_payload.audio_path === audioPath);
+  }
+
+  async function releaseRemovedDictationPath(audioPath, excludeQuestion = null) {
+    if (!audioPath || isAudioPathUsedElsewhere(audioPath, excludeQuestion)) return;
+    if (state.sessionUploadedPaths.has(audioPath)) {
+      state.sessionUploadedPaths.delete(audioPath);
+      try {
+        if (window.Admin && typeof window.Admin.deleteDictationAudioPaths === 'function') {
+          await window.Admin.deleteDictationAudioPaths([audioPath]);
+        }
+      } catch (e) {
+        console.warn('Không xóa được file audio nháp trên Storage:', e);
+      }
+    } else {
+      state.pendingDeletePaths.add(audioPath);
+    }
+  }
+
+  async function cleanupUnsavedAudio() {
+    // Hủy mọi upload đang chạy
+    state.questions.forEach(q => {
+      const task = dictUploadTasks.get(q);
+      if (task && typeof task.cancelFn === 'function') {
+        try { task.cancelFn(); } catch (_) {}
+      }
+    });
+    if (state.sessionUploadedPaths.size > 0 && window.Admin && typeof window.Admin.deleteDictationAudioPaths === 'function') {
+      const paths = Array.from(state.sessionUploadedPaths);
+      state.sessionUploadedPaths.clear();
+      try {
+        await window.Admin.deleteDictationAudioPaths(paths);
+      } catch (e) {
+        console.warn('Không dọn được audio chưa lưu:', e);
+      }
+    }
+    state.pendingDeletePaths.clear();
+  }
+
+  function probeAudioFileForDictation(file) {
+    const shared = S();
+    return new Promise((resolve, reject) => {
+      if (!file) {
+        reject(new Error('Không tìm thấy file âm thanh.'));
+        return;
+      }
+      const name = file.name || 'audio.mp3';
+      const ext = (name.split('.').pop() || '').toLowerCase();
+      if (!shared.DICTATION_ALLOWED_EXTS.includes(ext)) {
+        reject(new Error(`File "${name}": Chỉ hỗ trợ mp3, m4a, wav, aac, ogg hoặc webm.`));
+        return;
+      }
+      if (file.size > shared.LIMITS.DICTATION_MAX_FILE_BYTES) {
+        reject(new Error(`File "${name}" (${(file.size / (1024 * 1024)).toFixed(2)}MB) vượt quá giới hạn tối đa 5MB.`));
+        return;
+      }
+
+      const objUrl = URL.createObjectURL(file);
+      const audio = new Audio();
+      let settled = false;
+      const done = (err, durationSec = null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { audio.src = ''; } catch (_) {}
+        URL.revokeObjectURL(objUrl);
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve({
+          file,
+          name,
+          ext,
+          durationSec: durationSec !== null ? Math.round(durationSec * 100) / 100 : null,
+          isSafariWarn: shared.DICTATION_SAFARI_WARN_EXTS.includes(ext)
+        });
+      };
+
+      const timer = setTimeout(() => {
+        done(new Error(`Không đọc được thời lượng file "${name}". Vui lòng kiểm tra file âm thanh hợp lệ.`));
+      }, 10000);
+
+      audio.preload = 'metadata';
+      audio.onloadedmetadata = () => {
+        const dur = Number(audio.duration);
+        if (!Number.isFinite(dur) || dur <= 0) {
+          done(new Error(`File "${name}" không có dữ liệu âm thanh hợp lệ.`));
+          return;
+        }
+        done(null, dur);
+      };
+      audio.onerror = () => {
+        done(new Error(`Trình duyệt không giải mã được file "${name}". Hãy thử định dạng MP3 hoặc M4A.`));
+      };
+      audio.src = objUrl;
+    });
+  }
 
   let qObserver = null;
   let activeNavIdx = 0;
@@ -435,6 +542,145 @@ window.AdminCustomAssignment = (function () {
     `;
   }
 
+  function renderDictationEditorBody(q, idx) {
+    const shared = S();
+    const qp = q.question_payload || {};
+    const ap = q.answer_payload || {};
+    const disabledAttr = state.questionsLocked ? 'disabled' : '';
+    const audioPath = shared.safeStr(qp.audio_path, '');
+    const durLabel = shared.formatDurationSec(qp.audio_duration_sec);
+    const task = dictUploadTasks.get(q) || null;
+    const isUploading = Boolean(task && task.uploading);
+    const extFromPath = audioPath ? (audioPath.split('.').pop() || '').toLowerCase() : '';
+    const isSafariWarn = (task && task.warningMsg) || (extFromPath && shared.DICTATION_SAFARI_WARN_EXTS.includes(extFromPath));
+    const signedUrl = audioPath ? (state.dictAudioUrlMap.get(audioPath) || '') : '';
+
+    const typingMode = qp.typing_mode || 'hanzi';
+    const pinyinRequired = typingMode === 'pinyin' || typingMode === 'both';
+    const maxPlays = (qp.max_plays === null || qp.max_plays === undefined || qp.max_plays === '') ? 3 : Number(qp.max_plays);
+    const speeds = Array.isArray(qp.playback_speeds) ? qp.playback_speeds.map(Number) : [0.75, 1];
+    const ignoreTones = Boolean(qp.ignore_pinyin_tones);
+    const scriptHanzi = ap.script_hanzi || '';
+    const scriptPinyin = ap.script_pinyin || '';
+    const meaningVi = ap.meaning_vi || '';
+    const variantsText = Array.isArray(ap.accepted_variants) ? ap.accepted_variants.join('\n') : '';
+
+    return `
+      <div class="ca-dict-editor-box">
+        <!-- 1. File âm thanh -->
+        <div class="ca-dict-audio-zone ${audioPath ? 'has-audio' : ''}">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+            <span style="font-size: 12.5px; font-weight: 700; color: var(--text-main);">
+              🔊 File âm thanh * <span style="font-weight: 500; color: var(--text-muted);">(mp3, m4a, wav, aac · ≤ 5MB)</span>
+            </span>
+            ${audioPath ? `<span class="import-badge-pill">⏱️ Thời lượng: ${shared.escapeHtml(durLabel)}</span>` : ''}
+          </div>
+
+          <input type="file" class="ca-dict-file-input" data-idx="${idx}" accept=".mp3,.m4a,.wav,.aac,.ogg,.webm,audio/*" style="display: none;">
+
+          ${audioPath ? `
+            <div class="ca-dict-audio-bar">
+              ${signedUrl
+                ? `<audio controls preload="metadata" src="${shared.escapeHtml(signedUrl)}"></audio>`
+                : `<button type="button" class="btn btn-outline btn-sm ca-dict-load-preview" data-idx="${idx}">▶️ Nạp trình nghe thử</button>`}
+              ${!state.questionsLocked ? `
+                <button type="button" class="btn btn-outline btn-sm ca-dict-pick-btn" data-idx="${idx}" ${isUploading ? 'disabled' : ''}>🔄 Thay file</button>
+                <button type="button" class="btn btn-outline btn-sm ca-dict-remove-audio" data-idx="${idx}" ${isUploading ? 'disabled' : ''} style="color: var(--danger); border-color: var(--danger-border);">🗑️ Xóa file</button>
+              ` : ''}
+            </div>
+          ` : `
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              ${!state.questionsLocked ? `<button type="button" class="btn btn-primary btn-sm ca-dict-pick-btn" data-idx="${idx}" ${isUploading ? 'disabled' : ''}>📁 Chọn &amp; tải file âm thanh lên</button>` : '<span style="font-size: 12.5px; color: var(--text-muted);">Chưa có file âm thanh.</span>'}
+            </div>
+          `}
+
+          ${isUploading ? `
+            <div class="ca-upload-progress-wrap">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 12px; font-weight: 700;">
+                <span>⏳ Đang tải "${shared.escapeHtml(task.fileName || 'audio')}" (${task.pct || 0}%)...</span>
+                <button type="button" class="btn btn-outline btn-sm ca-dict-cancel-upload" data-idx="${idx}" style="color: var(--danger); border-color: var(--danger-border); padding: 2px 10px; height: 28px;">✖ Hủy</button>
+              </div>
+              <div class="ca-upload-progress-track"><div class="ca-upload-progress-fill" style="width: ${task.pct || 0}%;"></div></div>
+            </div>
+          ` : ''}
+
+          ${isSafariWarn ? `
+            <div style="margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: var(--warning-bg); border: 1px solid var(--warning-border); color: var(--warning); font-size: 12px;">
+              ⚠️ Safari trên iPhone có thể không phát được định dạng .ogg / .webm. Khuyến nghị dùng .mp3 hoặc .m4a.
+            </div>
+          ` : ''}
+
+          ${(task && task.errorMsg) ? `
+            <div style="margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger); font-size: 12px;">
+              ❌ ${shared.escapeHtml(task.errorMsg)}
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- 2. Script chuẩn & Phiên âm -->
+        <div class="ca-dict-script-grid">
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+              <label style="font-size: 12px; font-weight: 700;">Script chữ Hán (bắt buộc) *</label>
+              <span class="ca-dict-char-count" data-role="dict-hanzi-cnt">${scriptHanzi.length}/${shared.LIMITS.DICTATION_SCRIPT}</span>
+            </div>
+            <textarea class="form-control ca-dict-hanzi" data-idx="${idx}" rows="3" maxlength="${shared.LIMITS.DICTATION_SCRIPT}" placeholder="Nhập câu chữ Hán chuẩn (tối đa 400 ký tự)..." ${disabledAttr} style="font-size: 14px; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;">${shared.escapeHtml(scriptHanzi)}</textarea>
+          </div>
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+              <label style="font-size: 12px; font-weight: 700;">Phiên âm Pinyin ${pinyinRequired ? '<span style="color: var(--danger);">*</span>' : '(tùy chọn)'}</label>
+              <span class="ca-dict-char-count" data-role="dict-pinyin-cnt">${scriptPinyin.length}/${shared.LIMITS.DICTATION_SCRIPT}</span>
+            </div>
+            <textarea class="form-control ca-dict-pinyin" data-idx="${idx}" rows="3" maxlength="${shared.LIMITS.DICTATION_SCRIPT}" placeholder="${pinyinRequired ? 'Bắt buộc nhập phiên âm (vd: jīntiān tiānqì hěn hǎo)...' : 'Tùy chọn: để hiện ở màn hình kết quả...'}" ${disabledAttr} style="font-size: 13.5px;">${shared.escapeHtml(scriptPinyin)}</textarea>
+          </div>
+        </div>
+
+        <div class="ca-dict-script-grid">
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Nghĩa tiếng Việt (tùy chọn):</label>
+            <input type="text" class="form-control ca-dict-meaning" data-idx="${idx}" value="${shared.escapeHtml(meaningVi)}" maxlength="${shared.LIMITS.DICTATION_MEANING}" placeholder="Nghĩa tiếng Việt hiện sau khi nộp bài..." ${disabledAttr} style="height: 36px; font-size: 13px;">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Đáp án thay thế (mỗi dòng 1 câu, tối đa 20 dòng × 400 ký tự):</label>
+            <textarea class="form-control ca-dict-variants" data-idx="${idx}" rows="2" placeholder="Ví dụ:&#10;今天2月&#10;今天二月份" ${disabledAttr} style="font-size: 13px;">${shared.escapeHtml(variantsText)}</textarea>
+          </div>
+        </div>
+
+        <!-- 3. Cài đặt riêng từng câu -->
+        <div class="ca-dict-settings-grid">
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Số lần nghe tối đa (0 = không giới hạn):</label>
+            <input type="number" class="form-control ca-dict-max-plays" data-idx="${idx}" min="0" max="50" value="${maxPlays}" ${disabledAttr} style="height: 36px; font-size: 13px;">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Chế độ gõ của học viên:</label>
+            <select class="form-control ca-dict-mode" data-idx="${idx}" ${disabledAttr} style="height: 36px; font-size: 13px;">
+              <option value="hanzi" ${typingMode === 'hanzi' ? 'selected' : ''}>Chữ Hán (Mặc định)</option>
+              <option value="pinyin" ${typingMode === 'pinyin' ? 'selected' : ''}>Pinyin (Bắt buộc có phiên âm)</option>
+              <option value="both" ${typingMode === 'both' ? 'selected' : ''}>Cả hai (Lấy bên đúng hơn)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 6px;">Tốc độ phát cho phép:</label>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+              ${shared.DICTATION_SPEEDS.map(sp => `
+                <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; cursor: pointer;">
+                  <input type="checkbox" class="ca-dict-speed" data-idx="${idx}" value="${sp}" ${speeds.includes(sp) ? 'checked' : ''} ${disabledAttr}> ${sp}x
+                </label>
+              `).join('')}
+            </div>
+          </div>
+          <div style="display: flex; align-items: center;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;">
+              <input type="checkbox" class="ca-dict-ignore-tones" data-idx="${idx}" ${ignoreTones ? 'checked' : ''} ${disabledAttr}>
+              Bỏ qua dấu thanh khi chấm pinyin
+            </label>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function disconnectNavObserver() {
     if (qObserver) {
       qObserver.disconnect();
@@ -485,6 +731,7 @@ window.AdminCustomAssignment = (function () {
     if (q.question_type === 'translation') return renderTranslationEditorBody(q, idx);
     if (q.question_type === 'word_order') return renderWordOrderEditorBody(q, idx);
     if (q.question_type === 'matching') return renderMatchingEditorBody(q, idx);
+    if (q.question_type === 'dictation') return renderDictationEditorBody(q, idx);
     return '';
   }
 
@@ -944,7 +1191,18 @@ window.AdminCustomAssignment = (function () {
       delBtn.addEventListener('click', () => {
         if (state.questionsLocked) return;
         const i = parseInt(delBtn.dataset.idx, 10);
-        state.questions.splice(i, 1);
+        const targetQ = state.questions[i];
+        if (targetQ && targetQ.question_type === 'dictation') {
+          const task = dictUploadTasks.get(targetQ);
+          if (task && typeof task.cancelFn === 'function') {
+            try { task.cancelFn(); } catch (_) {}
+          }
+          const oldPath = targetQ.question_payload && targetQ.question_payload.audio_path;
+          state.questions.splice(i, 1);
+          if (oldPath) void releaseRemovedDictationPath(oldPath, targetQ);
+        } else {
+          state.questions.splice(i, 1);
+        }
         renderQuestionsBuilder({ preserveScroll: true });
       });
     }
@@ -1201,6 +1459,227 @@ window.AdminCustomAssignment = (function () {
       pairs.splice(pi, 1);
       refreshTypeBodyInPlace(i);
     }));
+
+    // Dictation (Nghe viết)
+    async function loadSignedUrlForDictationQuestion(q, idx) {
+      const ap = q && q.question_payload && q.question_payload.audio_path;
+      if (!ap || !window.Admin || typeof window.Admin.getDictationAudioPlayUrl !== 'function') return;
+      try {
+        const url = await window.Admin.getDictationAudioPlayUrl(ap);
+        if (url) {
+          state.dictAudioUrlMap.set(ap, url);
+          refreshTypeBodyInPlace(idx);
+        }
+      } catch (err) {
+        dictUploadTasks.set(q, {
+          ...(dictUploadTasks.get(q) || {}),
+          errorMsg: err.message || 'Không tải được đường dẫn nghe thử audio.'
+        });
+        refreshTypeBodyInPlace(idx);
+      }
+    }
+
+    scope.querySelectorAll('.ca-dict-load-preview').forEach(b => b.addEventListener('click', () => {
+      const i = parseInt(b.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      b.disabled = true;
+      b.textContent = '⏳ Đang nạp...';
+      void loadSignedUrlForDictationQuestion(q, i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-pick-btn').forEach(b => b.addEventListener('click', () => {
+      const i = parseInt(b.dataset.idx, 10);
+      const fileInput = scope.querySelector(`.ca-dict-file-input[data-idx="${i}"]`);
+      if (fileInput) {
+        fileInput.value = '';
+        fileInput.click();
+      }
+    }));
+
+    scope.querySelectorAll('.ca-dict-file-input').forEach(inp => inp.addEventListener('change', async () => {
+      const i = parseInt(inp.dataset.idx, 10);
+      const q = state.questions[i];
+      const file = inp.files && inp.files[0];
+      if (!q || !file) return;
+      const scopeAssignId = state.editingAssignmentId || state.draftAssignmentId;
+      if (!state.classId || !scopeAssignId) {
+        dictUploadTasks.set(q, { errorMsg: 'Thiếu mã lớp học hoặc mã bài tập để tải audio lên.' });
+        refreshTypeBodyInPlace(i);
+        return;
+      }
+
+      const prevTask = dictUploadTasks.get(q);
+      if (prevTask && typeof prevTask.cancelFn === 'function') {
+        try { prevTask.cancelFn(); } catch (_) {}
+      }
+
+      dictUploadTasks.set(q, { uploading: true, pct: 0, fileName: file.name, errorMsg: '', warningMsg: '' });
+      refreshTypeBodyInPlace(i);
+
+      try {
+        const probe = await probeAudioFileForDictation(file);
+        const curTask = dictUploadTasks.get(q) || {};
+        curTask.warningMsg = probe.isSafariWarn
+          ? 'Safari trên iPhone có thể không phát được định dạng .ogg / .webm.'
+          : '';
+        dictUploadTasks.set(q, curTask);
+
+        const uploaded = await window.Admin.uploadDictationAudio({
+          classId: state.classId,
+          assignmentId: scopeAssignId,
+          file: probe.file,
+          onProgress: (pct) => {
+            const t = dictUploadTasks.get(q);
+            if (!t || !t.uploading) return;
+            t.pct = pct;
+            const liveIdx = state.questions.indexOf(q);
+            const card = liveIdx >= 0 ? document.querySelector(`.ca-q-card[data-qidx="${liveIdx}"]`) : null;
+            const fill = card && card.querySelector('.ca-upload-progress-fill');
+            if (fill) fill.style.width = `${pct}%`;
+          },
+          onRegisterCancel: (cancelFn) => {
+            const t = dictUploadTasks.get(q);
+            if (t) t.cancelFn = cancelFn;
+          }
+        });
+
+        const oldPath = q.question_payload && q.question_payload.audio_path;
+        state.sessionUploadedPaths.add(uploaded.path);
+        q.question_payload = {
+          ...(q.question_payload || {}),
+          audio_path: uploaded.path,
+          audio_duration_sec: probe.durationSec,
+          audio_mime: uploaded.mime
+        };
+
+        try {
+          const signedUrl = await window.Admin.getDictationAudioPlayUrl(uploaded.path);
+          if (signedUrl) state.dictAudioUrlMap.set(uploaded.path, signedUrl);
+        } catch (_) {}
+
+        dictUploadTasks.set(q, { uploading: false, pct: 100, warningMsg: curTask.warningMsg, errorMsg: '' });
+        const liveIdx = state.questions.indexOf(q);
+        if (liveIdx >= 0) refreshTypeBodyInPlace(liveIdx);
+
+        if (oldPath && oldPath !== uploaded.path) {
+          void releaseRemovedDictationPath(oldPath, q);
+        }
+      } catch (err) {
+        const liveIdx = state.questions.indexOf(q);
+        if (err && err.aborted) {
+          dictUploadTasks.set(q, { uploading: false, pct: 0, errorMsg: '' });
+        } else {
+          dictUploadTasks.set(q, {
+            uploading: false,
+            pct: 0,
+            errorMsg: (err && err.message) ? err.message : 'Không tải được file âm thanh lên.'
+          });
+        }
+        if (liveIdx >= 0) refreshTypeBodyInPlace(liveIdx);
+      }
+    }));
+
+    scope.querySelectorAll('.ca-dict-cancel-upload').forEach(b => b.addEventListener('click', () => {
+      const i = parseInt(b.dataset.idx, 10);
+      const q = state.questions[i];
+      const t = q && dictUploadTasks.get(q);
+      if (t && typeof t.cancelFn === 'function') {
+        t.cancelFn();
+      }
+    }));
+
+    scope.querySelectorAll('.ca-dict-remove-audio').forEach(b => b.addEventListener('click', async () => {
+      if (state.questionsLocked) return;
+      const i = parseInt(b.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q || !q.question_payload || !q.question_payload.audio_path) return;
+      const oldPath = q.question_payload.audio_path;
+      q.question_payload.audio_path = '';
+      q.question_payload.audio_duration_sec = null;
+      q.question_payload.audio_mime = '';
+      dictUploadTasks.delete(q);
+      refreshTypeBodyInPlace(i);
+      await releaseRemovedDictationPath(oldPath, q);
+    }));
+
+    scope.querySelectorAll('.ca-dict-hanzi').forEach(ta => ta.addEventListener('input', () => {
+      const i = parseInt(ta.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      q.answer_payload.script_hanzi = ta.value;
+      const card = scope.closest('.ca-q-card');
+      const cnt = card && card.querySelector('[data-role="dict-hanzi-cnt"]');
+      if (cnt) cnt.textContent = `${ta.value.length}/${shared.LIMITS.DICTATION_SCRIPT}`;
+      syncQuestionValidationUi(i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-pinyin').forEach(ta => ta.addEventListener('input', () => {
+      const i = parseInt(ta.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      q.answer_payload.script_pinyin = ta.value;
+      const card = scope.closest('.ca-q-card');
+      const cnt = card && card.querySelector('[data-role="dict-pinyin-cnt"]');
+      if (cnt) cnt.textContent = `${ta.value.length}/${shared.LIMITS.DICTATION_SCRIPT}`;
+      syncQuestionValidationUi(i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-meaning').forEach(inp => inp.addEventListener('input', () => {
+      const i = parseInt(inp.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      q.answer_payload.meaning_vi = inp.value;
+      syncQuestionValidationUi(i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-variants').forEach(ta => ta.addEventListener('input', () => {
+      const i = parseInt(ta.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      q.answer_payload.accepted_variants = ta.value.split('\n').map(x => x.trim()).filter(Boolean);
+      syncQuestionValidationUi(i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-max-plays').forEach(inp => inp.addEventListener('input', () => {
+      const i = parseInt(inp.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      const val = inp.value.trim();
+      q.question_payload.max_plays = val === '' ? '' : parseInt(val, 10);
+      syncQuestionValidationUi(i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-mode').forEach(sel => sel.addEventListener('change', () => {
+      const i = parseInt(sel.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      q.question_payload.typing_mode = sel.value;
+      refreshTypeBodyInPlace(i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-speed').forEach(chk => chk.addEventListener('change', () => {
+      const i = parseInt(chk.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      const checked = Array.from(scope.querySelectorAll(`.ca-dict-speed[data-idx="${i}"]:checked`))
+        .map(elChk => Number(elChk.value))
+        .sort((a, b) => a - b);
+      q.question_payload.playback_speeds = checked;
+      syncQuestionValidationUi(i);
+    }));
+
+    scope.querySelectorAll('.ca-dict-ignore-tones').forEach(chk => chk.addEventListener('change', () => {
+      const i = parseInt(chk.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      q.question_payload.ignore_pinyin_tones = chk.checked;
+      syncQuestionValidationUi(i);
+    }));
   }
 
   function bindQuestionCardEvents(container) {
@@ -1326,6 +1805,15 @@ window.AdminCustomAssignment = (function () {
       return;
     }
 
+    const anyUploading = state.questions.some(q => {
+      const t = dictUploadTasks.get(q);
+      return Boolean(t && t.uploading);
+    });
+    if (anyUploading) {
+      showModalAlert('Đang có file âm thanh đang tải lên. Vui lòng đợi hoàn tất hoặc hủy trước khi lưu!');
+      return;
+    }
+
     const draftBtn = el('btn-ca-save-draft');
     const pubBtn = el('btn-ca-publish');
     try {
@@ -1345,8 +1833,24 @@ window.AdminCustomAssignment = (function () {
         isPublished,
         customSettings: settings,
         questions: state.questions,
-        metadataOnly: Boolean(state.questionsLocked)
+        metadataOnly: Boolean(state.questionsLocked),
+        clientAssignmentId: state.editingAssignmentId ? null : state.draftAssignmentId
       });
+
+      // Các file vừa tải lên trong phiên này đã gắn vào bài trên DB -> không dọn nữa
+      state.sessionUploadedPaths.clear();
+      // Xóa các file audio cũ bị thay thế/bỏ ra bằng Storage API sau khi lưu DB thành công
+      if (state.pendingDeletePaths.size > 0 && window.Admin && typeof window.Admin.deleteDictationAudioPaths === 'function') {
+        const toDelete = Array.from(state.pendingDeletePaths).filter(p => !isAudioPathUsedElsewhere(p, null));
+        state.pendingDeletePaths.clear();
+        if (toDelete.length > 0) {
+          try {
+            await window.Admin.deleteDictationAudioPaths(toDelete);
+          } catch (delAudioErr) {
+            console.warn('Đã lưu bài nhưng dọn audio cũ chưa hoàn tất:', delAudioErr);
+          }
+        }
+      }
 
       const modal = el('modal-create-assignment');
       if (modal) modal.classList.remove('active');
@@ -1572,16 +2076,22 @@ window.AdminCustomAssignment = (function () {
   // MỞ TRÌNH SOẠN (TẠO MỚI HOẶC CHỈNH SỬA BÀI TỰ SOẠN)
   // ---------------------------------------------------------------------------
   function resetCustomWizardState({ classId, lessons, onSaved }) {
+    const shared = S();
+    void cleanupUnsavedAudio();
     state.classId = classId;
     state.lessons = lessons || [];
     state.onSavedCallback = onSaved || null;
     state.editingAssignmentId = null;
+    state.draftAssignmentId = (shared && typeof shared.generateUuidV4 === 'function') ? shared.generateUuidV4() : null;
     state.questionsLocked = false;
     state.attemptCount = 0;
     state.alreadyPublished = false;
     state.step = 1;
     state.questions = [];
     state.collapsedSet = new WeakSet();
+    state.sessionUploadedPaths = new Set();
+    state.pendingDeletePaths = new Set();
+    state.dictAudioUrlMap = new Map();
     activeNavIdx = 0;
     disconnectNavObserver();
 
@@ -1621,6 +2131,7 @@ window.AdminCustomAssignment = (function () {
       const data = await window.Admin.getCustomAssignmentEditor(assignmentId);
       const assign = data.assignment;
       state.editingAssignmentId = assign.id;
+      state.draftAssignmentId = assign.id;
       state.questionsLocked = Boolean(data.questions_locked);
       state.attemptCount = Number(data.attempt_count || 0);
       state.alreadyPublished = Boolean(assign.is_published);
@@ -1635,6 +2146,21 @@ window.AdminCustomAssignment = (function () {
       }));
       state.collapsedSet = new WeakSet();
       activeNavIdx = 0;
+
+      // Nạp trước signed URL nghe thử cho các câu Nghe viết hiện có
+      state.questions.forEach((q, qIdx) => {
+        const ap = q && q.question_type === 'dictation' && q.question_payload && q.question_payload.audio_path;
+        if (ap && window.Admin && typeof window.Admin.getDictationAudioPlayUrl === 'function') {
+          window.Admin.getDictationAudioPlayUrl(ap).then(url => {
+            if (url) {
+              state.dictAudioUrlMap.set(ap, url);
+              if (state.step === 2 && state.questions[qIdx] === q) {
+                refreshTypeBodyInPlace(qIdx);
+              }
+            }
+          }).catch(() => {});
+        }
+      });
 
       if (el('assign-title')) el('assign-title').value = assign.title || '';
       if (el('assign-lesson')) el('assign-lesson').value = assign.lesson_id || '';
@@ -1845,6 +2371,12 @@ window.AdminCustomAssignment = (function () {
                 const tMeta = shared.QUESTION_TYPES[qs.question_type] || { icon: '❓', shortLabel: shared.safeStr(qs.question_type, 'Câu hỏi') };
                 const rateColor = rateNum === null ? 'var(--text-muted)' : (rateNum >= 70 ? 'var(--success)' : (rateNum >= 40 ? 'var(--warning)' : 'var(--danger)'));
                 const topWrong = (qs.top_wrong_option && typeof qs.top_wrong_option === 'object') ? qs.top_wrong_option : null;
+                const isDictationStat = qs.question_type === 'dictation';
+                const avgAcc = (qs.avg_accuracy_percent !== null && qs.avg_accuracy_percent !== undefined && Number.isFinite(Number(qs.avg_accuracy_percent)))
+                  ? Number(qs.avg_accuracy_percent)
+                  : null;
+                const exhaustedPlaysCount = Number.isFinite(Number(qs.exhausted_plays_count)) ? Number(qs.exhausted_plays_count) : 0;
+                const topMissedChars = Array.isArray(qs.top_missed_chars) ? qs.top_missed_chars : [];
                 return `
                   <div style="border: 1px solid ${isHardest ? 'var(--danger-border)' : 'var(--border-color)'}; border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap;">
@@ -1860,10 +2392,29 @@ window.AdminCustomAssignment = (function () {
                             ❌ Đáp án sai được chọn nhiều nhất: <strong>"${shared.escapeHtml(topWrong.option_text)}"</strong> (${Number(topWrong.pick_count || 0)} lượt)
                           </div>
                         ` : ''}
+                        ${isDictationStat ? `
+                          <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 12px; color: var(--text-muted);">
+                            <span>🎯 Chính xác TB: <strong style="color: var(--text-main);">${avgAcc !== null ? avgAcc + '%' : '—'}</strong></span>
+                            <span>🔊 Nghe hết lượt: <strong style="color: ${exhaustedPlaysCount > 0 ? 'var(--warning)' : 'var(--text-main)'};">${exhaustedPlaysCount} học viên</strong></span>
+                          </div>
+                          ${topMissedChars.length > 0 ? `
+                            <div style="font-size: 11.5px; color: var(--danger); margin-top: 6px;">❌ Chữ Hán sai / thiếu nhiều nhất:</div>
+                            <div class="ca-missed-chars-list">
+                              ${topMissedChars.map(mc => {
+                                const ch = shared.safeStr(mc?.char, '?');
+                                const missCnt = Number(mc?.miss_count || 0);
+                                const subCnt = Number(mc?.sub_count || 0);
+                                const delCnt = Number(mc?.del_count || 0);
+                                return `<span class="ca-missed-char-chip" title="Sai: ${subCnt}, Thiếu: ${delCnt}">${shared.escapeHtml(ch)} <span style="opacity:0.85;">(${missCnt})</span></span>`;
+                              }).join('')}
+                            </div>
+                          ` : ''}
+                        ` : ''}
                       </div>
                       <div style="text-align: right; min-width: 110px;">
                         <div style="font-size: 20px; font-weight: 800; color: ${rateColor};">${rateNum !== null ? rateNum + '%' : '—'}</div>
                         <div style="font-size: 11.5px; color: var(--text-muted);">${Number(qs.correct_count || 0)} đúng / ${Number(qs.total_responses || 0)} lượt</div>
+                        ${isDictationStat && avgAcc !== null ? `<div style="font-size: 11px; color: var(--text-muted);">Chính xác TB: ${avgAcc}%</div>` : ''}
                       </div>
                     </div>
                   </div>
@@ -2082,6 +2633,9 @@ window.AdminCustomAssignment = (function () {
         const aPairs = Array.isArray(ans.pairs) ? ans.pairs.filter(p => p && typeof p === 'object') : [];
         studentRespText = mPairs.map(p => `${lMap.get(p.left_id) || '?'} → ${rMap.get(p.right_id) || '?'}`).join('; ') || 'Chưa nối';
         expectedText = aPairs.map(p => `${p.left_text || '?'} → ${p.right_text || '?'}`).join('; ');
+      } else if (it.question_type === 'dictation') {
+        studentRespText = shared.safeStr(resp.text, '').trim() || 'Chưa trả lời';
+        expectedText = shared.safeStr(ans.script_hanzi, '').trim();
       }
 
       const maxPts = Number.isFinite(Number(it.points)) ? Number(it.points) : 1;
@@ -2091,7 +2645,81 @@ window.AdminCustomAssignment = (function () {
         ? '<span class="import-badge-pill is-warn">⏳ Chờ giáo viên chấm</span>'
         : (it.is_correct
           ? `<span class="import-badge-pill is-highlight">✅ +${earnedPts}/${maxPts}đ</span>`
-          : `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ ${earnedPts}/${maxPts}đ</span>`);
+          : (earnedPts > 0
+            ? `<span class="import-badge-pill is-warn">🌓 +${earnedPts}/${maxPts}đ</span>`
+            : `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ ${earnedPts}/${maxPts}đ</span>`));
+
+      let dictationExtraHtml = '';
+      if (it.question_type === 'dictation') {
+        const detail = (it.detail && typeof it.detail === 'object' && !Array.isArray(it.detail)) ? it.detail : null;
+        const acc = (detail && detail.accuracy_percent !== null && detail.accuracy_percent !== undefined && Number.isFinite(Number(detail.accuracy_percent)))
+          ? Number(detail.accuracy_percent)
+          : null;
+        const playsUsed = (detail && detail.plays_used !== null && detail.plays_used !== undefined && Number.isFinite(Number(detail.plays_used)))
+          ? Number(detail.plays_used)
+          : null;
+        const maxPlays = (detail && detail.max_plays !== null && detail.max_plays !== undefined && Number.isFinite(Number(detail.max_plays)))
+          ? Number(detail.max_plays)
+          : (Number.isFinite(Number(qp.max_plays)) ? Number(qp.max_plays) : null);
+        const matchedMode = detail ? shared.safeStr(detail.matched_mode, '') : '';
+        const alignArr = (detail && Array.isArray(detail.alignment)) ? detail.alignment : [];
+        const scriptPinyin = shared.safeStr(ans.script_pinyin, '').trim();
+        const meaningVi = shared.safeStr(ans.meaning_vi, '').trim();
+        const variants = Array.isArray(ans.accepted_variants)
+          ? ans.accepted_variants.map(v => shared.safeStr(v, '').trim()).filter(Boolean)
+          : [];
+
+        let alignTokensHtml = '';
+        if (alignArr.length > 0) {
+          alignTokensHtml = alignArr.map(tok => {
+            if (!tok || typeof tok !== 'object') return '';
+            const op = tok.op;
+            if (op === 'match') {
+              return `<span class="ca-align-tok is-match">${shared.escapeHtml(shared.safeStr(tok.ch, ''))}</span>`;
+            }
+            if (op === 'sub') {
+              const got = shared.safeStr(tok.got, '');
+              const ch = shared.safeStr(tok.ch, '');
+              return `<span class="ca-align-tok is-sub" title="Gõ sai: ${shared.escapeHtml(got)} (Chuẩn: ${shared.escapeHtml(ch)})">${shared.escapeHtml(got)}</span><span class="ca-align-tok is-match" style="font-size:13px;" title="Chữ chuẩn">(${shared.escapeHtml(ch)})</span>`;
+            }
+            if (op === 'del') {
+              const ch = shared.safeStr(tok.ch, '');
+              return `<span class="ca-align-tok is-del" title="Thiếu chữ: ${shared.escapeHtml(ch)}">[thiếu: ${shared.escapeHtml(ch)}]</span>`;
+            }
+            if (op === 'ins') {
+              const got = shared.safeStr(tok.got, '');
+              return `<span class="ca-align-tok is-ins" title="Dư ký tự">${shared.escapeHtml(got)}</span>`;
+            }
+            return '';
+          }).join('');
+        } else if (shared.safeStr(resp.text, '').trim()) {
+          alignTokensHtml = `<span style="color: var(--text-main);">${shared.escapeHtml(shared.safeStr(resp.text, '').trim())}</span>`;
+        } else {
+          alignTokensHtml = '<span style="color: var(--text-muted); font-size: 13px;">Học viên bỏ trống câu này.</span>';
+        }
+
+        dictationExtraHtml = `
+          <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-muted);">
+              <span>🎯 Độ chính xác: <strong style="color: var(--text-main);">${acc !== null ? acc + '%' : '—'}</strong></span>
+              <span>🔊 Số lần đã nghe: <strong style="color: var(--text-main);">${playsUsed !== null ? playsUsed : 0}${maxPlays !== null ? '/' + maxPlays : ''} lượt</strong></span>
+              ${matchedMode ? `<span>🔎 Khớp theo: <strong style="color: var(--text-main);">${matchedMode === 'pinyin' ? 'Pinyin' : 'Hán tự'}</strong></span>` : ''}
+            </div>
+            <div class="ca-dict-alignment-box">${alignTokensHtml}</div>
+            ${alignArr.length > 0 ? `
+              <div class="ca-dict-legend">
+                <span><strong style="color: var(--success);">Xanh:</strong> Đúng</span>
+                <span><strong style="color: var(--danger);">Đỏ gạch ngang:</strong> Gõ sai (kèm chữ chuẩn)</span>
+                <span><strong style="color: var(--danger);">[thiếu: ...]:</strong> Thiếu chữ</span>
+                <span><strong style="color: var(--text-muted);">Xám gạch ngang:</strong> Dư ký tự</span>
+              </div>
+            ` : ''}
+            ${scriptPinyin ? `<div style="font-size: 12px; color: var(--text-muted);">Pinyin chuẩn: <strong style="color: var(--text-main);">${shared.escapeHtml(scriptPinyin)}</strong></div>` : ''}
+            ${meaningVi ? `<div style="font-size: 12px; color: var(--text-muted);">Nghĩa tiếng Việt: <span style="color: var(--text-main);">${shared.escapeHtml(meaningVi)}</span></div>` : ''}
+            ${variants.length > 0 ? `<div style="font-size: 12px; color: var(--text-muted);">Đáp án chấp nhận thêm: <span style="color: var(--text-main);">${shared.escapeHtml(variants.join(' | '))}</span></div>` : ''}
+          </div>
+        `;
+      }
 
       const allowManualEdit = Boolean(it.needs_manual_grading) || it.question_type === 'translation';
 
@@ -2104,6 +2732,7 @@ window.AdminCustomAssignment = (function () {
           <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(shared.safeStr(it.prompt_text, ''))}</div>
           <div style="font-size: 13px; margin-bottom: 4px;"><span style="color: var(--text-muted);">Học viên trả lời:</span> <strong>${shared.escapeHtml(studentRespText)}</strong></div>
           ${expectedText ? `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> ${shared.escapeHtml(expectedText)}</div>` : ''}
+          ${dictationExtraHtml}
           ${allowManualEdit ? `
             <div class="ca-manual-grade-row" data-qid="${shared.escapeHtml(it.question_id)}" data-max-pts="${maxPts}">
               <div>
@@ -2365,6 +2994,309 @@ window.AdminCustomAssignment = (function () {
         }
       });
     }
+
+    // -------------------------------------------------------------------------
+    // MODAL THÊM NHANH NHIỀU CÂU NGHE VIẾT
+    // -------------------------------------------------------------------------
+    let bulkDictState = {
+      probedFiles: [], // [{ file, name, ext, durationSec, isSafariWarn, error }]
+      uploading: false,
+      cancelled: false,
+      activeCancelFn: null
+    };
+
+    function showBulkDictAlert(msg, type = 'danger') {
+      const box = el('ca-bulk-dict-alert');
+      if (!box) return;
+      if (!msg) {
+        box.className = 'alert';
+        box.textContent = '';
+        return;
+      }
+      box.className = `alert alert-${type} show`;
+      box.textContent = msg;
+    }
+
+    function getBulkScriptLines() {
+      const raw = el('ca-bulk-dict-scripts') ? el('ca-bulk-dict-scripts').value : '';
+      return raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    }
+
+    function renderBulkDictPreview() {
+      const shared = S();
+      const files = bulkDictState.probedFiles;
+      const lines = getBulkScriptLines();
+      const statusEl = el('ca-bulk-dict-match-status');
+      const previewEl = el('ca-bulk-dict-preview');
+      const submitBtn = el('btn-ca-bulk-dict-submit');
+
+      const hasInvalidFile = files.some(f => Boolean(f.error));
+      const roomLeft = shared.MAX_QUESTIONS - state.questions.length;
+      const invalidLine = lines.findIndex(l => l.length > shared.LIMITS.DICTATION_SCRIPT || !shared.normDictation(l, 'hanzi', false));
+      const countMatch = files.length > 0 && files.length === lines.length;
+      const overMax = files.length > roomLeft;
+
+      if (statusEl) {
+        if (files.length === 0 && lines.length === 0) {
+          statusEl.style.color = 'var(--text-muted)';
+          statusEl.textContent = 'Chưa chọn file âm thanh và script.';
+        } else if (!countMatch) {
+          statusEl.style.color = 'var(--danger)';
+          statusEl.textContent = `⚠️ Số file (${files.length}) và số dòng script (${lines.length}) CHƯA KHỚP! Hãy điều chỉnh để bằng nhau trước khi tạo.`;
+        } else if (hasInvalidFile) {
+          statusEl.style.color = 'var(--danger)';
+          statusEl.textContent = '❌ Có file âm thanh không hợp lệ (quá 5MB hoặc sai định dạng).';
+        } else if (invalidLine !== -1) {
+          statusEl.style.color = 'var(--danger)';
+          statusEl.textContent = `❌ Dòng script #${invalidLine + 1} không hợp lệ (quá ${shared.LIMITS.DICTATION_SCRIPT} ký tự hoặc rỗng sau chuẩn hóa).`;
+        } else if (overMax) {
+          statusEl.style.color = 'var(--danger)';
+          statusEl.textContent = `❌ Chỉ còn thêm được tối đa ${roomLeft} câu nữa trong bài tập này.`;
+        } else {
+          statusEl.style.color = 'var(--success)';
+          statusEl.textContent = `✅ Đã khớp ${files.length} file với ${lines.length} dòng script — sẵn sàng tải lên & tạo câu hỏi!`;
+        }
+      }
+
+      if (submitBtn) {
+        const canSubmit = !bulkDictState.uploading && countMatch && !hasInvalidFile && invalidLine === -1 && !overMax;
+        submitBtn.disabled = !canSubmit;
+        submitBtn.textContent = `🎧 Tải lên & Tạo (${countMatch ? files.length : 0}) câu Nghe viết`;
+      }
+
+      if (!previewEl) return;
+      const rowCount = Math.max(files.length, lines.length);
+      if (rowCount === 0) {
+        previewEl.innerHTML = '';
+        return;
+      }
+
+      const rows = [];
+      for (let i = 0; i < rowCount; i++) {
+        const f = files[i] || null;
+        const line = lines[i] || '';
+        const lineTooLong = line.length > shared.LIMITS.DICTATION_SCRIPT;
+        const lineEmptyNorm = line && !shared.normDictation(line, 'hanzi', false);
+        const rowBad = !f || !line || Boolean(f.error) || lineTooLong || lineEmptyNorm;
+
+        const fileCol = !f
+          ? '<span style="color: var(--danger);">[Thiếu file]</span>'
+          : (f.error
+            ? `<span style="color: var(--danger);">❌ ${shared.escapeHtml(f.name)}: ${shared.escapeHtml(f.error)}</span>`
+            : `<span>🔊 <strong>${shared.escapeHtml(f.name)}</strong> <span style="color: var(--text-muted);">(${shared.formatDurationSec(f.durationSec)})</span>${f.isSafariWarn ? ' <span title="Safari trên iPhone có thể không phát được">⚠️</span>' : ''}</span>`);
+
+        const lineCol = !line
+          ? '<span style="color: var(--danger);">[Thiếu dòng script]</span>'
+          : `<span style="${lineTooLong || lineEmptyNorm ? 'color: var(--danger);' : ''}">${shared.escapeHtml(line)}${lineTooLong ? ` (quá ${shared.LIMITS.DICTATION_SCRIPT} ký tự)` : ''}</span>`;
+
+        rows.push(`
+          <div class="ca-dict-bulk-row ${rowBad ? 'is-invalid' : ''}">
+            <strong style="color: var(--primary);">#${i + 1}</strong>
+            <div style="min-width: 0; overflow-wrap: anywhere;">${fileCol}</div>
+            <div style="min-width: 0; overflow-wrap: anywhere;">${lineCol}</div>
+          </div>
+        `);
+      }
+      previewEl.innerHTML = rows.join('');
+    }
+
+    function openBulkDictationModal() {
+      if (state.questionsLocked) {
+        showModalAlert('Bài đã có học viên làm nên đã khóa sửa câu hỏi.');
+        return;
+      }
+      const m = el('modal-ca-bulk-dictation');
+      if (!m) return;
+      showBulkDictAlert('');
+      bulkDictState = { probedFiles: [], uploading: false, cancelled: false, activeCancelFn: null };
+      if (el('ca-bulk-dict-files')) el('ca-bulk-dict-files').value = '';
+      if (el('ca-bulk-dict-scripts')) el('ca-bulk-dict-scripts').value = '';
+      if (el('ca-bulk-dict-progress-wrap')) el('ca-bulk-dict-progress-wrap').style.display = 'none';
+      renderBulkDictPreview();
+      m.classList.add('active');
+    }
+
+    if (el('btn-ca-open-bulk-dictation')) {
+      el('btn-ca-open-bulk-dictation').addEventListener('click', openBulkDictationModal);
+    }
+
+    document.querySelectorAll('[data-close="modal-ca-bulk-dictation"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (bulkDictState.uploading) {
+          bulkDictState.cancelled = true;
+          if (typeof bulkDictState.activeCancelFn === 'function') bulkDictState.activeCancelFn();
+        }
+        const m = el('modal-ca-bulk-dictation');
+        if (m) m.classList.remove('active');
+      });
+    });
+
+    if (el('ca-bulk-dict-files')) {
+      el('ca-bulk-dict-files').addEventListener('change', async (e) => {
+        showBulkDictAlert('');
+        const rawFiles = Array.from((e.target && e.target.files) || []);
+        rawFiles.sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true, sensitivity: 'base' }));
+
+        const statusEl = el('ca-bulk-dict-match-status');
+        if (statusEl && rawFiles.length > 0) {
+          statusEl.style.color = 'var(--text-muted)';
+          statusEl.textContent = `⏳ Đang kiểm tra định dạng & thời lượng ${rawFiles.length} file...`;
+        }
+
+        const results = [];
+        for (const f of rawFiles) {
+          try {
+            const info = await probeAudioFileForDictation(f);
+            results.push(info);
+          } catch (err) {
+            results.push({ file: f, name: f.name, error: err.message || 'File không hợp lệ' });
+          }
+        }
+        bulkDictState.probedFiles = results;
+        renderBulkDictPreview();
+      });
+    }
+
+    if (el('ca-bulk-dict-scripts')) {
+      el('ca-bulk-dict-scripts').addEventListener('input', () => {
+        showBulkDictAlert('');
+        renderBulkDictPreview();
+      });
+    }
+
+    if (el('btn-ca-bulk-dict-cancel-upload')) {
+      el('btn-ca-bulk-dict-cancel-upload').addEventListener('click', () => {
+        bulkDictState.cancelled = true;
+        if (typeof bulkDictState.activeCancelFn === 'function') {
+          bulkDictState.activeCancelFn();
+        }
+      });
+    }
+
+    if (el('btn-ca-bulk-dict-submit')) {
+      el('btn-ca-bulk-dict-submit').addEventListener('click', async () => {
+        const shared = S();
+        const files = bulkDictState.probedFiles;
+        const lines = getBulkScriptLines();
+        if (files.length === 0 || files.length !== lines.length) return;
+
+        const scopeAssignId = state.editingAssignmentId || state.draftAssignmentId;
+        if (!state.classId || !scopeAssignId) {
+          showBulkDictAlert('Thiếu mã lớp học hoặc mã bài tập.');
+          return;
+        }
+
+        const typingMode = (el('ca-bulk-dict-mode') && el('ca-bulk-dict-mode').value) || 'hanzi';
+        const maxPlaysRaw = parseInt((el('ca-bulk-dict-max-plays') && el('ca-bulk-dict-max-plays').value) || '3', 10);
+        const maxPlays = Number.isInteger(maxPlaysRaw) ? Math.max(0, Math.min(50, maxPlaysRaw)) : 3;
+        const ptsRaw = parseFloat((el('ca-bulk-dict-points') && el('ca-bulk-dict-points').value) || '1');
+        const pts = Number.isFinite(ptsRaw) && ptsRaw > 0 && ptsRaw <= 100 ? ptsRaw : 1;
+
+        showBulkDictAlert('');
+        bulkDictState.uploading = true;
+        bulkDictState.cancelled = false;
+        const submitBtn = el('btn-ca-bulk-dict-submit');
+        const progWrap = el('ca-bulk-dict-progress-wrap');
+        const progLabel = el('ca-bulk-dict-progress-label');
+        const progBar = el('ca-bulk-dict-progress-bar');
+        if (submitBtn) submitBtn.disabled = true;
+        if (progWrap) progWrap.style.display = 'block';
+
+        const uploadedBatch = [];
+        try {
+          for (let i = 0; i < files.length; i++) {
+            if (bulkDictState.cancelled) {
+              const abortErr = new Error('Đã hủy tải lên hàng loạt.');
+              abortErr.aborted = true;
+              throw abortErr;
+            }
+            const fInfo = files[i];
+            if (progLabel) progLabel.textContent = `⏳ Đang tải file ${i + 1}/${files.length}: ${fInfo.name}...`;
+            const up = await window.Admin.uploadDictationAudio({
+              classId: state.classId,
+              assignmentId: scopeAssignId,
+              file: fInfo.file,
+              onProgress: (pct) => {
+                if (progBar) {
+                  const overall = Math.round(((i + pct / 100) / files.length) * 100);
+                  progBar.style.width = `${overall}%`;
+                }
+              },
+              onRegisterCancel: (fn) => {
+                bulkDictState.activeCancelFn = fn;
+              }
+            });
+            uploadedBatch.push({ up, fInfo, script: lines[i] });
+          }
+
+          const newQuestions = uploadedBatch.map(({ up, fInfo, script }) => {
+            state.sessionUploadedPaths.add(up.path);
+            const qObj = shared.makeEmptyQuestion('dictation');
+            qObj.points = pts;
+            qObj.question_payload = {
+              ...qObj.question_payload,
+              audio_path: up.path,
+              audio_duration_sec: fInfo.durationSec,
+              audio_mime: up.mime,
+              max_plays: maxPlays,
+              typing_mode: typingMode
+            };
+            qObj.answer_payload = {
+              ...qObj.answer_payload,
+              script_hanzi: script
+            };
+            if (fInfo.isSafariWarn) {
+              dictUploadTasks.set(qObj, {
+                uploading: false,
+                pct: 100,
+                warningMsg: 'Safari trên iPhone có thể không phát được định dạng .ogg / .webm.',
+                errorMsg: ''
+              });
+            }
+            return qObj;
+          });
+
+          const firstNewIdx = state.questions.length;
+          state.questions.push(...newQuestions);
+
+          // Nạp trước URL nghe thử cho các câu vừa thêm
+          newQuestions.forEach((nq, offset) => {
+            const p = nq.question_payload.audio_path;
+            window.Admin.getDictationAudioPlayUrl(p).then(url => {
+              if (url) {
+                state.dictAudioUrlMap.set(p, url);
+                if (state.step === 2 && state.questions[firstNewIdx + offset] === nq) {
+                  refreshTypeBodyInPlace(firstNewIdx + offset);
+                }
+              }
+            }).catch(() => {});
+          });
+
+          const m = el('modal-ca-bulk-dictation');
+          if (m) m.classList.remove('active');
+          renderQuestionsBuilder({ preserveScroll: true });
+          if (newQuestions.length > 0) {
+            scrollToQuestion(firstNewIdx, { behavior: 'smooth', focusPrompt: false });
+          }
+        } catch (err) {
+          // Dọn các file đã lỡ tải lên trong lô bị lỗi/hủy
+          if (uploadedBatch.length > 0 && window.Admin && typeof window.Admin.deleteDictationAudioPaths === 'function') {
+            void window.Admin.deleteDictationAudioPaths(uploadedBatch.map(x => x.up.path)).catch(() => {});
+          }
+          if (err && err.aborted) {
+            showBulkDictAlert('Đã hủy tải lên và dọn các file tạm vừa tải.', 'warning');
+          } else {
+            showBulkDictAlert((err && err.message) ? err.message : 'Lỗi khi tải file âm thanh hàng loạt.');
+          }
+        } finally {
+          bulkDictState.uploading = false;
+          bulkDictState.activeCancelFn = null;
+          if (progWrap) progWrap.style.display = 'none';
+          if (progBar) progBar.style.width = '0%';
+          renderBulkDictPreview();
+        }
+      });
+    }
   }
 
   return {
@@ -2372,6 +3304,7 @@ window.AdminCustomAssignment = (function () {
     resetCustomWizardState,
     setModeActive,
     openEditCustomAssignment,
-    openCustomResultsModal
+    openCustomResultsModal,
+    cleanupUnsavedAudio
   };
 })();

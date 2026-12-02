@@ -21,8 +21,17 @@
     MIN_PAIRS: 2,
     MAX_PAIRS: 12,
     MAX_BLANKS: 10,
-    MAX_TOKENS: 40
+    MAX_TOKENS: 40,
+    DICTATION_SCRIPT: 400,
+    DICTATION_MEANING: 500,
+    DICTATION_MAX_VARIANTS: 20,
+    DICTATION_MAX_PLAYS: 50,
+    DICTATION_MAX_FILE_BYTES: 5 * 1024 * 1024
   };
+
+  const DICTATION_ALLOWED_EXTS = ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'webm'];
+  const DICTATION_SAFARI_WARN_EXTS = ['ogg', 'webm'];
+  const DICTATION_SPEEDS = [0.75, 1, 1.25];
 
   const QUESTION_TYPES = {
     mcq: {
@@ -66,6 +75,13 @@
       label: 'Nối cặp (Quizlet Match)',
       shortLabel: 'Nối cặp',
       desc: 'Nối đúng 2–12 cặp Hán tự - Nghĩa hoặc cặp tự do'
+    },
+    dictation: {
+      key: 'dictation',
+      icon: '🎧',
+      label: 'Nghe viết',
+      shortLabel: 'Nghe viết',
+      desc: 'Nghe file âm thanh và gõ lại chữ Hán hoặc Pinyin'
     }
   };
 
@@ -208,6 +224,116 @@
     return res.trim().replace(/\s+/g, ' ');
   }
 
+  function normDictation(val, mode = 'hanzi', ignorePinyinTones = false) {
+    let res = toHalfWidth(val || '')
+      .replace(/[\uFEFF\u200B\u200C\u200D\u2060]/g, '')
+      .normalize('NFC')
+      .toLowerCase();
+
+    // Thứ tự bắt buộc: đổi u: và v -> ü TRƯỚC khi xóa dấu câu (để giữ nguyên ':')
+    if (mode === 'pinyin') {
+      res = res.replace(/u:/g, 'ü').replace(/v/g, 'ü');
+    }
+
+    res = res
+      .replace(/[.,?!;:'"“”‘’。，？！、：；（）()\[\]{}\-—…·~/`\\《》〈〉「」『』【】•_+=*&^%$#@|<>]+/g, '')
+      .replace(/\s+/g, '');
+
+    if (mode === 'pinyin' && ignorePinyinTones) {
+      res = Array.from(res).map(ch => PINYIN_STRIP_MAP[ch] || ch).join('');
+    }
+    return res;
+  }
+
+  function levenshteinAlignJs(refStr, gotStr) {
+    const refChars = Array.from(String(refStr || ''));
+    const gotChars = Array.from(String(gotStr || ''));
+    const m = refChars.length;
+    const n = gotChars.length;
+
+    if (m === 0 && n === 0) return { distance: 0, alignment: [] };
+    if (m === 0) {
+      return { distance: n, alignment: gotChars.map(ch => ({ op: 'ins', got: ch })) };
+    }
+    if (n === 0) {
+      return { distance: m, alignment: refChars.map(ch => ({ op: 'del', ch })) };
+    }
+
+    const dp = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+    const dir = Array.from({ length: m + 1 }, () => new Uint8Array(n + 1));
+    for (let j = 0; j <= n; j++) {
+      dp[0][j] = j;
+      dir[0][j] = 4; // ins
+    }
+    for (let i = 1; i <= m; i++) {
+      dp[i][0] = i;
+      dir[i][0] = 3; // del
+      for (let j = 1; j <= n; j++) {
+        const cost = refChars[i - 1] === gotChars[j - 1] ? 0 : 1;
+        const diag = dp[i - 1][j - 1] + cost;
+        const up = dp[i - 1][j] + 1;
+        const left = dp[i][j - 1] + 1;
+        const best = Math.min(diag, up, left);
+        dp[i][j] = best;
+        if (best === diag) dir[i][j] = cost === 0 ? 1 : 2;
+        else if (best === up) dir[i][j] = 3;
+        else dir[i][j] = 4;
+      }
+    }
+
+    const alignment = [];
+    let i = m;
+    let j = n;
+    while (i > 0 || j > 0) {
+      const code = dir[i][j];
+      if (code === 1) {
+        alignment.push({ op: 'match', ch: refChars[i - 1] });
+        i--;
+        j--;
+      } else if (code === 2) {
+        alignment.push({ op: 'sub', ch: refChars[i - 1], got: gotChars[j - 1] });
+        i--;
+        j--;
+      } else if (code === 3) {
+        alignment.push({ op: 'del', ch: refChars[i - 1] });
+        i--;
+      } else {
+        alignment.push({ op: 'ins', got: gotChars[j - 1] });
+        j--;
+      }
+    }
+    alignment.reverse();
+    return { distance: dp[m][n], alignment };
+  }
+
+  function formatDurationSec(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n < 0) return '--:--';
+    const total = Math.round(n);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function generateUuidV4() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : ((r & 0x3) | 0x8);
+      return v.toString(16);
+    });
+  }
+
   function countBlanksInPrompt(promptText) {
     const matches = String(promptText || '').match(/___/g);
     return matches ? matches.length : 0;
@@ -317,6 +443,30 @@
           correct_sentence: '',
           tokens: [],
           distractor_tokens: []
+        }
+      };
+    }
+    if (type === 'dictation') {
+      return {
+        question_type: 'dictation',
+        prompt_text: 'Nghe đoạn âm thanh và gõ lại những gì bạn nghe được:',
+        points: 1,
+        explanation: '',
+        source_vocabulary_ids: [],
+        question_payload: {
+          audio_path: '',
+          audio_duration_sec: null,
+          audio_mime: '',
+          max_plays: 3,
+          playback_speeds: [0.75, 1],
+          typing_mode: 'hanzi',
+          ignore_pinyin_tones: false
+        },
+        answer_payload: {
+          script_hanzi: '',
+          script_pinyin: '',
+          meaning_vi: '',
+          accepted_variants: []
         }
       };
     }
@@ -476,6 +626,65 @@
           rightSet.add(rk);
         }
       });
+    } else if (qType === 'dictation') {
+      const audioPath = String(qp.audio_path || '').trim();
+      if (!audioPath) {
+        errors.push(`${label} (Nghe viết): Chưa tải lên file âm thanh.`);
+      }
+
+      const maxPlays = (qp.max_plays === '' || qp.max_plays === null || qp.max_plays === undefined) ? 3 : Number(qp.max_plays);
+      if (!Number.isInteger(maxPlays) || maxPlays < 0 || maxPlays > LIMITS.DICTATION_MAX_PLAYS) {
+        errors.push(`${label} (Nghe viết): Số lần nghe tối đa phải là số nguyên từ 0 đến ${LIMITS.DICTATION_MAX_PLAYS}.`);
+      }
+
+      const speeds = Array.isArray(qp.playback_speeds) ? qp.playback_speeds.map(Number).filter(v => DICTATION_SPEEDS.includes(v)) : [];
+      if (speeds.length === 0) {
+        errors.push(`${label} (Nghe viết): Phải bật ít nhất một tốc độ phát (0.75x, 1x hoặc 1.25x).`);
+      }
+
+      const typingMode = qp.typing_mode || 'hanzi';
+      if (!['hanzi', 'pinyin', 'both'].includes(typingMode)) {
+        errors.push(`${label} (Nghe viết): Chế độ gõ không hợp lệ.`);
+      }
+
+      const ignoreTones = Boolean(qp.ignore_pinyin_tones);
+      const scriptHanzi = String(ap.script_hanzi || '').trim();
+      if (!scriptHanzi) {
+        errors.push(`${label} (Nghe viết): Chưa nhập script chữ Hán.`);
+      } else if (scriptHanzi.length > LIMITS.DICTATION_SCRIPT) {
+        errors.push(`${label} (Nghe viết): Script chữ Hán vượt quá ${LIMITS.DICTATION_SCRIPT} ký tự.`);
+      } else if (!normDictation(scriptHanzi, 'hanzi', false)) {
+        errors.push(`${label} (Nghe viết): Script chữ Hán rỗng sau khi bỏ dấu câu và khoảng trắng.`);
+      }
+
+      const scriptPinyin = String(ap.script_pinyin || '').trim();
+      if (scriptPinyin.length > LIMITS.DICTATION_SCRIPT) {
+        errors.push(`${label} (Nghe viết): Phiên âm Pinyin vượt quá ${LIMITS.DICTATION_SCRIPT} ký tự.`);
+      } else if ((typingMode === 'pinyin' || typingMode === 'both') && (!scriptPinyin || !normDictation(scriptPinyin, 'pinyin', ignoreTones))) {
+        errors.push(`${label} (Nghe viết): Chế độ ${typingMode === 'pinyin' ? 'Pinyin' : 'Cả hai'} bắt buộc phải nhập phiên âm Pinyin hợp lệ trong script.`);
+      }
+
+      const meaningVi = String(ap.meaning_vi || '').trim();
+      if (meaningVi.length > LIMITS.DICTATION_MEANING) {
+        errors.push(`${label} (Nghe viết): Nghĩa tiếng Việt vượt quá ${LIMITS.DICTATION_MEANING} ký tự.`);
+      }
+
+      const variants = (Array.isArray(ap.accepted_variants) ? ap.accepted_variants : []).map(x => String(x || '').trim()).filter(Boolean);
+      if (variants.length > LIMITS.DICTATION_MAX_VARIANTS) {
+        errors.push(`${label} (Nghe viết): Tối đa ${LIMITS.DICTATION_MAX_VARIANTS} đáp án thay thế.`);
+      }
+      variants.forEach((vText, vi) => {
+        if (vText.length > LIMITS.DICTATION_SCRIPT) {
+          errors.push(`${label} (Nghe viết): Đáp án thay thế #${vi + 1} vượt quá ${LIMITS.DICTATION_SCRIPT} ký tự.`);
+        } else {
+          const effMode = typingMode === 'pinyin'
+            ? 'pinyin'
+            : (typingMode === 'hanzi' ? 'hanzi' : (/[\u4E00-\u9FFF\u3400-\u4DBF]/.test(vText) ? 'hanzi' : 'pinyin'));
+          if (!normDictation(vText, effMode, ignoreTones)) {
+            errors.push(`${label} (Nghe viết): Đáp án thay thế #${vi + 1} rỗng sau chuẩn hóa.`);
+          }
+        }
+      });
     }
 
     return errors;
@@ -629,6 +838,71 @@
       const allOk = pairs.length > 0 && correctPairs === pairs.length;
       const earned = pairs.length > 0 ? Math.round((pts * correctPairs / pairs.length) * 100) / 100 : 0;
       return { is_correct: allOk, points_earned: earned, needs_manual_grading: false };
+    }
+    if (q.question_type === 'dictation') {
+      const typingMode = qp.typing_mode || 'hanzi';
+      const ignoreTones = Boolean(qp.ignore_pinyin_tones);
+      const rawInput = String(resp.text || '');
+      const inpHanzi = normDictation(rawInput, 'hanzi', false);
+      const inpPinyin = normDictation(rawInput, 'pinyin', ignoreTones);
+
+      const candidates = [];
+      if (typingMode === 'hanzi') {
+        candidates.push({ raw: ap.script_hanzi || '', mode: 'hanzi', target: 'main' });
+      } else if (typingMode === 'pinyin') {
+        candidates.push({ raw: ap.script_pinyin || '', mode: 'pinyin', target: 'main' });
+      } else {
+        candidates.push({ raw: ap.script_hanzi || '', mode: 'hanzi', target: 'main' });
+        if (String(ap.script_pinyin || '').trim()) {
+          candidates.push({ raw: ap.script_pinyin || '', mode: 'pinyin', target: 'main' });
+        }
+      }
+      (Array.isArray(ap.accepted_variants) ? ap.accepted_variants : []).forEach(v => {
+        const s = String(v || '').trim();
+        if (!s) return;
+        const m = typingMode === 'pinyin'
+          ? 'pinyin'
+          : (typingMode === 'hanzi' ? 'hanzi' : (/[\u4E00-\u9FFF\u3400-\u4DBF]/.test(s) ? 'hanzi' : 'pinyin'));
+        candidates.push({ raw: s, mode: m, target: 'variant' });
+      });
+
+      let best = null;
+      for (const c of candidates) {
+        const normRef = normDictation(c.raw, c.mode, ignoreTones);
+        if (!normRef) continue;
+        const refLen = Array.from(normRef).length;
+        const normInp = c.mode === 'pinyin' ? inpPinyin : inpHanzi;
+        const { distance, alignment } = levenshteinAlignJs(normRef, normInp);
+        const acc = Math.max(0, 1 - distance / refLen);
+        if (!best || acc > best.acc || (acc === best.acc && distance < best.distance)) {
+          best = { acc, distance, refLen, mode: c.mode, target: c.target, alignment };
+        }
+        if (distance === 0) break;
+      }
+
+      if (!best) {
+        return {
+          is_correct: false,
+          points_earned: 0,
+          needs_manual_grading: false,
+          detail: { accuracy_percent: 0, distance: 0, ref_length: 0, matched_mode: typingMode, matched_target: 'main', alignment: [] }
+        };
+      }
+      const earned = Math.min(pts, Math.max(0, Math.round(best.acc * pts * 100) / 100));
+      const accPct = Math.min(100, Math.max(0, Math.round(best.acc * 100)));
+      return {
+        is_correct: best.distance === 0,
+        points_earned: earned,
+        needs_manual_grading: false,
+        detail: {
+          accuracy_percent: accPct,
+          distance: best.distance,
+          ref_length: best.refLen,
+          matched_mode: best.mode,
+          matched_target: best.target,
+          alignment: best.alignment
+        }
+      };
     }
     return { is_correct: false, points_earned: 0, needs_manual_grading: false };
   }
@@ -832,6 +1106,9 @@
   const CustomAssignmentShared = {
     MAX_QUESTIONS,
     LIMITS,
+    DICTATION_ALLOWED_EXTS,
+    DICTATION_SAFARI_WARN_EXTS,
+    DICTATION_SPEEDS,
     QUESTION_TYPES,
     safeStr,
     escapeHtml,
@@ -840,6 +1117,10 @@
     toHalfWidth,
     normFillBlank,
     normTranslation,
+    normDictation,
+    levenshteinAlignJs,
+    formatDurationSec,
+    generateUuidV4,
     countBlanksInPrompt,
     tokenizeSentenceForWordOrder,
     makeEmptyQuestion,

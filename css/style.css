@@ -2811,6 +2811,369 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   gap: 8px;
 }
 
+/* ============================================================================
+ * NGHE VIẾT (DICTATION) - EDITOR GIÁO VIÊN
+ * ============================================================================ */
+.ca-dict-editor-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ca-dict-audio-zone {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--border-color);
+  background: var(--bg-card);
+}
+
+.ca-dict-audio-zone.has-audio {
+  border-style: solid;
+  border-color: var(--primary-border);
+}
+
+.ca-dict-audio-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ca-dict-audio-bar audio {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 38px;
+}
+
+.ca-upload-progress-wrap {
+  margin-top: 10px;
+}
+
+.ca-upload-progress-track {
+  width: 100%;
+  height: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.ca-upload-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--primary), #60a5fa);
+  transition: width 0.15s ease;
+}
+
+.ca-dict-script-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.ca-dict-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.ca-dict-char-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ca-dict-bulk-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ca-dict-bulk-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.ca-dict-bulk-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  font-size: 12.5px;
+}
+
+.ca-dict-bulk-row.is-invalid {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+@media (max-width: 640px) {
+  .ca-dict-script-grid,
+  .ca-dict-bulk-grid {
+    grid-template-columns: 1fr;
+  }
+  .ca-dict-bulk-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+
+/* ============================================================================
+ * NGHE VIẾT (DICTATION) - TRÌNH PHÁT HỌC VIÊN & BẢNG CĂN CHỈNH KẾT QUẢ
+ * ============================================================================ */
+.ca-dict-player-card {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  margin-bottom: 14px;
+}
+
+.ca-dict-player-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ca-dict-plays-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--primary-light);
+  color: var(--primary);
+  border: 1px solid var(--primary-border);
+}
+
+.ca-dict-plays-badge.is-exhausted {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.ca-dict-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.ca-dict-play-btn {
+  min-height: 46px;
+  min-width: 132px;
+  font-size: 15px;
+  font-weight: 800;
+  flex: 1 1 150px;
+}
+
+.ca-dict-replay-btn {
+  min-height: 46px;
+  font-size: 13.5px;
+  font-weight: 700;
+  flex: 0 1 auto;
+}
+
+.ca-dict-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+/* Thanh tiến trình chỉ để hiển thị — không cho kéo hay tua */
+.ca-dict-progress-track {
+  flex: 1;
+  height: 9px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ca-dict-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--primary), #60a5fa);
+  transition: width 0.1s linear;
+}
+
+.ca-dict-time-label {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 82px;
+  text-align: right;
+  user-select: none;
+}
+
+.ca-dict-speed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ca-dict-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ca-dict-speed-btn {
+  min-height: 36px;
+  min-width: 52px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ca-dict-speed-btn.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.ca-dict-input-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ca-dict-textarea {
+  font-size: 16px !important;
+  line-height: 1.65;
+  min-height: 124px;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+}
+
+.ca-dict-error-box {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ca-dict-alignment-box {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  font-size: 18px;
+  line-height: 1.9;
+  letter-spacing: 0.04em;
+  word-break: break-word;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+}
+
+.ca-align-tok {
+  display: inline-block;
+  padding: 0 2px;
+  border-radius: 4px;
+}
+
+.ca-align-tok.is-match {
+  color: var(--success, #22c55e);
+  font-weight: 700;
+}
+
+.ca-align-tok.is-sub {
+  color: var(--danger, #f87171);
+  font-weight: 700;
+  text-decoration: line-through;
+  background: rgba(248, 113, 113, 0.14);
+}
+
+.ca-align-tok.is-del {
+  color: rgba(248, 113, 113, 0.85);
+  font-weight: 900;
+  padding: 0 3px;
+  background: rgba(248, 113, 113, 0.1);
+}
+
+.ca-align-tok.is-ins {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.ca-dict-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.ca-missed-chars-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ca-missed-char-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 700;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+}
+
+@media (max-width: 420px) {
+  .ca-dict-controls-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ca-dict-play-btn,
+  .ca-dict-replay-btn {
+    width: 100%;
+    flex: none;
+  }
+}
+
 @media (max-width: 640px) {
   .modal-overlay.ca-modal-overlay {
     padding: 8px;
