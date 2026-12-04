@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trang thử tạm — So sánh Nghe viết (KHÔNG COMMIT)</title>
+  <link rel="stylesheet" href="css/style.css?v=6.8">
+  <style>
+    body {
+      padding: 16px;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+    .test-case-card {
+      margin-bottom: 16px;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-color);
+    }
+    .test-case-title {
+      font-weight: 800;
+      font-size: 14px;
+      margin-bottom: 6px;
+      color: var(--text-main);
+    }
+  </style>
+</head>
+<body data-theme="dark">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+    <h1 style="font-size:18px; margin:0;">🧪 Trang thử tạm hiển thị ô Nghe viết (KHÔNG COMMIT)</h1>
+    <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-theme">Đổi sáng / tối</button>
+  </div>
+  <div id="test-cases-host"></div>
+
+  <script src="js/custom-assignment-shared.js?v=1.6"></script>
+  <script>
+    (function () {
+      const S = window.CustomAssignmentShared;
+      const host = document.getElementById('test-cases-host');
+
+      document.getElementById('btn-toggle-theme').addEventListener('click', () => {
+        const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', cur);
+        document.body.setAttribute('data-theme', cur);
+      });
+
+      // Ca giống trong ảnh (độ chính xác ~7%) với bản chuẩn hóa mới (bỏ nhãn A:/B:)
+      const screenshotGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
+        answer_payload: {
+          script_hanzi: 'A: 你好！请问张老师在办公室吗？\nB: 他今天去北京开会了，明天上午回来。',
+          accepted_variants: []
+        }
+      }, { text: '你家有几口人？我家有三口人。' });
+
+      // Ca bài làm dài gấp 3 lần đáp án
+      const tripleLenGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
+        answer_payload: { script_hanzi: '今天天气很好', accepted_variants: [] }
+      }, { text: '我觉得今天天气其实非常不错所以我们大家一起去学校图书馆看书吧' });
+
+      // Ca bài làm toàn sai
+      const allWrongGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
+        answer_payload: { script_hanzi: '今天天气很好', accepted_variants: [] }
+      }, { text: '昨天买水果茶' });
+
+      // Ca bài làm rỗng
+      const emptyGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
+        answer_payload: { script_hanzi: '今天天气很好', accepted_variants: [] }
+      }, { text: '' });
+
+      // Ca hội thoại đúng 100% dù học viên bỏ qua nhãn A:/B:
+      const dialogueOkGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
+        answer_payload: { script_hanzi: 'A: 你好吗？\nB: 我很好！', accepted_variants: [] }
+      }, { text: '你好吗我很好' });
+
+      const cases = [
+        {
+          title: '1. Bài đúng hoàn toàn (Hán tự)',
+          opts: {
+            typingMode: 'hanzi',
+            canReveal: true,
+            accuracyPercent: 100,
+            alignment: ['今', '天', '天', '气', '很', '好'].map(ch => ({ op: 'match', ch }))
+          }
+        },
+        {
+          title: '2. So từng chữ (>=30%): sai 1 chữ kèm chữ đúng không ngắt dòng + thiếu + thừa',
+          opts: {
+            typingMode: 'hanzi',
+            canReveal: true,
+            accuracyPercent: 57,
+            alignment: [
+              { op: 'match', ch: '今' },
+              { op: 'sub', ch: '天', got: '大' },
+              { op: 'match', ch: '天' },
+              { op: 'del', ch: '气' },
+              { op: 'match', ch: '很' },
+              { op: 'ins', got: '呀' },
+              { op: 'match', ch: '好' }
+            ]
+          }
+        },
+        {
+          title: '3. Không được xem đáp án (>=30%, ok & wrong — tuyệt đối không lộ chữ đúng)',
+          opts: {
+            typingMode: 'hanzi',
+            canReveal: false,
+            accuracyPercent: 67,
+            alignment: [
+              { op: 'ok', ch: '今' },
+              { op: 'wrong', ch: '大' },
+              { op: 'ok', ch: '天' },
+              { op: 'ok', ch: '很' },
+              { op: 'wrong', ch: '呀' },
+              { op: 'ok', ch: '好' }
+            ]
+          }
+        },
+        {
+          title: `4. Ca giống trong ảnh (độ chính xác ${screenshotGrade.detail.accuracy_percent}% < 30%, có bản sửa bỏ A:/B:)`,
+          opts: {
+            typingMode: screenshotGrade.detail.matched_mode,
+            canReveal: true,
+            accuracyPercent: screenshotGrade.detail.accuracy_percent,
+            alignment: screenshotGrade.detail.alignment
+          }
+        },
+        {
+          title: '5. Bài làm khác nhiều (<30%) khi KHÔNG được xem đáp án (chỉ 1 hàng có ô xanh & ô xám gạch)',
+          opts: {
+            typingMode: 'hanzi',
+            canReveal: false,
+            accuracyPercent: 14,
+            alignment: [
+              { op: 'ok', ch: '你' },
+              { op: 'wrong', ch: '家' },
+              { op: 'wrong', ch: '有' },
+              { op: 'wrong', ch: '几' },
+              { op: 'wrong', ch: '口' },
+              { op: 'wrong', ch: '人' },
+              { op: 'wrong', ch: '我' }
+            ]
+          }
+        },
+        {
+          title: `6. Bài làm toàn sai (${allWrongGrade.detail.accuracy_percent}%)`,
+          opts: {
+            typingMode: allWrongGrade.detail.matched_mode,
+            canReveal: true,
+            accuracyPercent: allWrongGrade.detail.accuracy_percent,
+            alignment: allWrongGrade.detail.alignment
+          }
+        },
+        {
+          title: `7. Bài làm rỗng (${emptyGrade.detail.accuracy_percent}%)`,
+          opts: {
+            typingMode: emptyGrade.detail.matched_mode,
+            canReveal: true,
+            accuracyPercent: emptyGrade.detail.accuracy_percent,
+            alignment: emptyGrade.detail.alignment
+          }
+        },
+        {
+          title: `8. Bài làm dài gấp 3 lần đáp án (${tripleLenGrade.detail.accuracy_percent}%)`,
+          opts: {
+            typingMode: tripleLenGrade.detail.matched_mode,
+            canReveal: true,
+            accuracyPercent: tripleLenGrade.detail.accuracy_percent,
+            alignment: tripleLenGrade.detail.alignment
+          }
+        },
+        {
+          title: '9. Chế độ Pinyin (so từng chữ: đúng, sai kèm đúng, thiếu, thừa)',
+          opts: {
+            typingMode: 'pinyin',
+            canReveal: true,
+            accuracyPercent: 71,
+            alignment: [
+              ...'jīntiān'.split('').map(ch => ({ op: 'match', ch })),
+              { op: 'sub', ch: 't', got: 'd' },
+              ...'iānqì'.split('').map(ch => ({ op: 'match', ch })),
+              ...'hěn'.split('').map(ch => ({ op: 'del', ch })),
+              { op: 'ins', got: 'x' },
+              ...'hǎo'.split('').map(ch => ({ op: 'match', ch }))
+            ]
+          }
+        },
+        {
+          title: `10. Hội thoại A:/B: với chuẩn hóa mới -> ${dialogueOkGrade.detail.accuracy_percent}% (không còn ô a, b)`,
+          opts: {
+            typingMode: dialogueOkGrade.detail.matched_mode,
+            canReveal: true,
+            accuracyPercent: dialogueOkGrade.detail.accuracy_percent,
+            alignment: dialogueOkGrade.detail.alignment
+          }
+        }
+      ];
+
+      cases.forEach(c => {
+        const card = document.createElement('div');
+        card.className = 'test-case-card';
+        const title = document.createElement('div');
+        title.className = 'test-case-title';
+        title.textContent = c.title;
+        card.appendChild(title);
+        card.appendChild(S.renderDictationComparison(c.opts));
+        host.appendChild(card);
+      });
+    })();
+  </script>
+</body>
+</html>

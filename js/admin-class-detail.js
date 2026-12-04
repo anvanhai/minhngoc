@@ -1373,22 +1373,10 @@ document.addEventListener('DOMContentLoaded', async function () {
   const viewSubmissionsSubtitle = document.getElementById('view-submissions-subtitle');
   const submissionsListContainer = document.getElementById('submissions-list-container');
 
-  // Trình quản lý phát âm thanh trong modal xem bài nộp
-  let currentModalAudio = null;
-  let currentPlayingBtn = null;
-
+  // Trình quản lý phát âm thanh dùng chung trong modal xem bài nộp
   function stopModalAudio() {
-    if (currentModalAudio) {
-      try {
-        currentModalAudio.pause();
-        currentModalAudio.currentTime = 0;
-      } catch (e) {}
-      currentModalAudio = null;
-    }
-    if (currentPlayingBtn) {
-      currentPlayingBtn.innerHTML = currentPlayingBtn.dataset.originalText || '▶️ Nghe';
-      currentPlayingBtn.disabled = false;
-      currentPlayingBtn = null;
+    if (window.RecordingPlayer) {
+      window.RecordingPlayer.stopScope('class-submissions');
     }
   }
 
@@ -1648,20 +1636,16 @@ document.addEventListener('DOMContentLoaded', async function () {
                             <div style="font-size: 12px; font-weight: 700; color: var(--primary); display: flex; align-items: center; gap: 4px;">
                               🎙️ ${s.recordings.length} bản ghi âm:
                             </div>
-                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <div style="display: flex; flex-direction: column; gap: 6px;">
                               ${s.recordings.map((take, tIdx) => `
-                                <button type="button" class="btn btn-outline btn-sm btn-play-audio-track" data-url="${take.storage_path}" style="padding: 2px 8px; font-size: 11px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;">
-                                  ▶️ Bản ${take.position || tIdx + 1} ${take.duration_seconds > 0 ? `(${formatDuration(take.duration_seconds)})` : ''}
-                                </button>
+                                <div class="rec-player-slot" data-rp-key="class_sub:take:${assignId}:${stId}:${take.id || tIdx}" data-url="${take.storage_path}" data-mime="${take.mime_type || ''}" data-dur="${take.duration_seconds || 0}" data-title="Bản ${take.position || tIdx + 1}"></div>
                               `).join('')}
                             </div>
                           </div>
                         `;
                       } else if (s.audio_url) {
                         contentHtml = `
-                          <button type="button" class="btn btn-outline btn-sm btn-play-audio-track" data-url="${s.audio_url}" style="padding: 2px 10px; font-size: 12px;">
-                            ▶️ Nghe bài ghi âm
-                          </button>
+                          <div class="rec-player-slot" data-rp-key="class_sub:audio:${assignId}:${stId}" data-url="${s.audio_url}" data-title="Bài ghi âm"></div>
                         `;
                       } else if (s.answers_payload) {
                         const totalAns = Array.isArray(s.answers_payload) ? s.answers_payload.length : Object.keys(s.answers_payload).length;
@@ -1685,11 +1669,7 @@ document.addEventListener('DOMContentLoaded', async function () {
                             </div>
                           ` : ''}
                           ${hasVoiceComment ? `
-                            <div>
-                              <button type="button" class="btn btn-primary btn-sm btn-play-audio-track" data-url="${s.teacher_audio_url}" style="padding: 2px 8px; font-size: 11px; border-radius: 4px;">
-                                🎙️ Nghe cô nhận xét ${s.teacher_audio_duration > 0 ? `(${formatDuration(s.teacher_audio_duration)})` : ''}
-                              </button>
-                            </div>
+                            <div class="rec-player-slot" data-rp-key="class_sub:voice:${assignId}:${stId}" data-url="${s.teacher_audio_url}" data-mime="${s.teacher_audio_mime || ''}" data-dur="${s.teacher_audio_duration || 0}" data-title="🎙️ Cô nhận xét"></div>
                           ` : ''}
                         </div>
                       `;
@@ -1773,46 +1753,32 @@ document.addEventListener('DOMContentLoaded', async function () {
             });
           }
 
-          // Gắn sự kiện phát âm thanh
-          submissionsListContainer.querySelectorAll('.btn-play-audio-track').forEach(btn => {
-            btn.addEventListener('click', async () => {
-              const rawUrl = btn.dataset.url;
-              if (!rawUrl) return;
-
-              // Nếu đang phát chính nút này -> Tạm dừng / Dừng
-              if (currentPlayingBtn === btn && currentModalAudio) {
-                stopModalAudio();
-                return;
-              }
-
-              // Dừng bài đang phát trước đó nếu có
-              stopModalAudio();
-
-              const origText = btn.innerHTML;
-              btn.dataset.originalText = origText;
-              btn.innerHTML = '⏳ Đang tải...';
-              btn.disabled = true;
-              currentPlayingBtn = btn;
-
-              try {
-                const playUrl = await window.Admin.getAudioPlayUrl(rawUrl);
-                const audio = new Audio(playUrl);
-                currentModalAudio = audio;
-                btn.disabled = false;
-                btn.innerHTML = '⏸️ Đang phát';
-
-                audio.play();
-                audio.onended = () => { stopModalAudio(); };
-                audio.onerror = () => {
-                  alert('Không thể phát file âm thanh này.');
-                  stopModalAudio();
-                };
-              } catch (e) {
-                alert('Lỗi lấy link âm thanh: ' + (e.message || e));
-                stopModalAudio();
-              }
+          // Gắn trình phát âm thanh dùng chung (giữ trạng thái phát khi gõ tìm kiếm / lọc bảng)
+          const activeSubKeys = new Set();
+          const resolveStrictAdminUrl = (rawPath) => (
+            window.Admin && typeof window.Admin.getAudioPlayUrlStrict === 'function'
+              ? window.Admin.getAudioPlayUrlStrict(rawPath)
+              : window.Admin.getAudioPlayUrl(rawPath)
+          );
+          submissionsListContainer.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
+            const trackKey = slot.dataset.rpKey;
+            const rawUrl = slot.dataset.url;
+            if (!trackKey || !rawUrl || !window.RecordingPlayer) return;
+            activeSubKeys.add(trackKey);
+            window.RecordingPlayer.createRecordingPlayer(slot, {
+              trackKey,
+              scope: 'class-submissions',
+              rawPath: rawUrl,
+              mimeType: slot.dataset.mime || '',
+              initialDuration: parseFloat(slot.dataset.dur || '0') || 0,
+              title: slot.dataset.title || '',
+              compact: true,
+              resolveUrl: resolveStrictAdminUrl
             });
           });
+          if (window.RecordingPlayer) {
+            window.RecordingPlayer.pruneScope('class-submissions', activeSubKeys);
+          }
         }
 
         renderSubmissionsTable();

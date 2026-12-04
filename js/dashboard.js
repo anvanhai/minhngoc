@@ -482,6 +482,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     // 4. Tải danh sách bài tập được giao cho lớp
     const assignmentsContainer = document.getElementById('assignments-list-container');
+    let latestDashboardAssignments = [];
     let currentListeningAssign = null;
     let currentSpeakingAssign = null;
     let mediaRecorder = null;
@@ -510,6 +511,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     async function loadDashboardAssignments() {
       try {
         const assignments = await window.Student.getClassAssignments(activeClass.id);
+        latestDashboardAssignments = Array.isArray(assignments) ? assignments : [];
 
         if (!assignments || assignments.length === 0) {
           assignmentsContainer.innerHTML = `
@@ -610,12 +612,18 @@ document.addEventListener('DOMContentLoaded', async function () {
           const dueFormatted = new Date(a.due_date).toLocaleString('vi-VN', {
             hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit'
           });
+          const isUnreadNotif = Boolean(
+            window.StudentNotifications
+            && typeof window.StudentNotifications.isAssignmentUnread === 'function'
+            && window.StudentNotifications.isAssignmentUnread(a.id)
+          );
 
           return `
             <div class="assignment-card-item" data-id="${a.id}" data-type="${type}" style="background: var(--bg-card); border: 1.5px solid var(--border-color); border-radius: var(--radius-sm); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s;">
               <div style="flex: 1; min-width: 260px;">
                 <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap;">
                   ${typeBadge}
+                  <span class="badge-notif-new" data-notif-new-for="${esc(a.id)}" style="${isUnreadNotif ? 'display: inline-flex;' : 'display: none;'}">Mới</span>
                   <span style="font-weight: 700; font-size: 15px; color: var(--text-main);">${esc(a.title)}</span>
                 </div>
                 <div style="font-size: 13px; color: var(--text-muted); display: flex; gap: 12px; flex-wrap: wrap;">
@@ -624,9 +632,10 @@ document.addEventListener('DOMContentLoaded', async function () {
                   ${type === 'custom' ? `<span>❓ ${a.total_questions || 0} câu (${a.total_points || 0}đ)</span>` : ''}
                   ${a.lesson ? `<span>📖 Bài ${a.lesson.order_index}: ${esc(a.lesson.title_zh)}</span>` : ''}
                 </div>
-                ${sub && sub.teacher_comment ? `
-                  <div style="font-size: 12px; color: var(--primary); margin-top: 6px; background: var(--bg-subtle); padding: 4px 10px; border-radius: 4px; display: inline-block;">
-                    💬 Nhận xét của cô giáo: "${esc(sub.teacher_comment)}"
+                ${(sub && ((sub.teacher_comment && String(sub.teacher_comment).trim()) || (sub.teacher_audio_url && String(sub.teacher_audio_url).trim()))) ? `
+                  <div style="font-size: 12px; color: var(--primary); margin-top: 6px; background: var(--bg-subtle); padding: 4px 10px; border-radius: 4px; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    ${(sub.teacher_comment && String(sub.teacher_comment).trim()) ? `<span>💬 Nhận xét của cô giáo: "${esc(String(sub.teacher_comment).trim())}"</span>` : ''}
+                    ${(sub.teacher_audio_url && String(sub.teacher_audio_url).trim()) ? `<span>🎙️ Có nhận xét bằng giọng nói</span>` : ''}
                   </div>
                 ` : ''}
               </div>
@@ -638,9 +647,11 @@ document.addEventListener('DOMContentLoaded', async function () {
           `;
         }).join('');
 
-        const openCustomHandler = (assignObj) => {
+        const openCustomHandler = (assignObj, extraOpts = {}) => {
           if (!assignObj || !window.StudentCustomAssignment) return;
+          if (window.StudentNotifications) void window.StudentNotifications.markAssignmentRead(assignObj.id);
           window.StudentCustomAssignment.openAssignmentModal(assignObj.id, {
+            attemptId: extraOpts.attemptId || null,
             onSubmitted: async () => {
               await loadDashboardAssignments();
               await refreshDashboardStats(activeClass.id);
@@ -656,6 +667,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             const assignId = card.getAttribute('data-id');
             const assign = assignments.find(x => x.id === assignId);
             if (!assign) return;
+            if (window.StudentNotifications) void window.StudentNotifications.markAssignmentRead(assign.id);
 
             const type = assign.effectiveType || assign.assignment_type;
             if (type === 'custom') {
@@ -686,7 +698,10 @@ document.addEventListener('DOMContentLoaded', async function () {
             e.stopPropagation();
             const assignId = btn.getAttribute('data-id');
             const assign = assignments.find(x => x.id === assignId);
-            if (assign) openListeningModal(assign);
+            if (assign) {
+              if (window.StudentNotifications) void window.StudentNotifications.markAssignmentRead(assign.id);
+              openListeningModal(assign);
+            }
           });
         });
 
@@ -696,7 +711,10 @@ document.addEventListener('DOMContentLoaded', async function () {
             e.stopPropagation();
             const assignId = btn.getAttribute('data-id');
             const assign = assignments.find(x => x.id === assignId);
-            if (assign) openSpeakingModal(assign);
+            if (assign) {
+              if (window.StudentNotifications) void window.StudentNotifications.markAssignmentRead(assign.id);
+              openSpeakingModal(assign);
+            }
           });
         });
 
@@ -706,7 +724,10 @@ document.addEventListener('DOMContentLoaded', async function () {
             e.stopPropagation();
             const assignId = btn.getAttribute('data-id');
             const assign = assignments.find(x => x.id === assignId);
-            if (assign) openAssignmentDetailModal(assign);
+            if (assign) {
+              if (window.StudentNotifications) void window.StudentNotifications.markAssignmentRead(assign.id);
+              openAssignmentDetailModal(assign);
+            }
           });
         });
 
@@ -1187,6 +1208,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
         stopRecordingCleanup();
         resetRecordingUi();
+        if (window.RecordingPlayer) window.RecordingPlayer.stopScope('student-speaking');
         modalSpeaking.classList.remove('active');
         if (window.StudyTimer) void window.StudyTimer.popActivity({ expectedActivity: 'assignment_speaking', flush: true });
       });
@@ -1244,24 +1266,43 @@ document.addEventListener('DOMContentLoaded', async function () {
       speakingPromptHanzi.textContent = assign.speaking_prompt || assign.title;
       speakingPromptPinyin.textContent = assign.speaking_pinyin || '';
 
+      if (window.RecordingPlayer) window.RecordingPlayer.stopScope('student-speaking');
+
       // Audio đọc mẫu của giáo viên (nếu có)
-      if (assign.speaking_sample_audio_url) {
-        speakingSampleAudioBox.style.display = 'block';
-        btnPlaySpeakingSample.onclick = () => {
-          const sampleAudio = new Audio(assign.speaking_sample_audio_url);
-          sampleAudio.play();
-        };
-      } else {
-        speakingSampleAudioBox.style.display = 'none';
+      if (speakingSampleAudioBox) {
+        if (assign.speaking_sample_audio_url && window.RecordingPlayer) {
+          speakingSampleAudioBox.style.display = 'block';
+          speakingSampleAudioBox.innerHTML = '<div class="rec-player-slot" id="dash-speaking-sample-slot"></div>';
+          const sampleSlot = speakingSampleAudioBox.querySelector('#dash-speaking-sample-slot');
+          window.RecordingPlayer.createRecordingPlayer(sampleSlot, {
+            trackKey: `student_dash:sample:${assign.id}`,
+            scope: 'student-speaking',
+            rawPath: assign.speaking_sample_audio_url,
+            title: '🔊 Audio đọc mẫu của cô giáo',
+            resolveUrl: async (url) => url
+          });
+        } else if (assign.speaking_sample_audio_url) {
+          speakingSampleAudioBox.style.display = 'block';
+        } else {
+          speakingSampleAudioBox.style.display = 'none';
+        }
       }
 
-      // Trạng thái bài nộp trước đó (nếu đã nộp)
+      // Trạng thái bài nộp trước đó (nếu đã nộp hoặc đã chấm)
       const sub = assign.submission;
-      if (sub && sub.audio_url) {
+      if (sub && (sub.audio_url || sub.status === 'graded' || sub.teacher_audio_url || sub.teacher_comment)) {
         speakingPrevSubmissionInfo.style.display = 'block';
         const isGraded = (sub.status === 'graded');
+        const hasVoiceFeedback = Boolean(sub.teacher_audio_url && String(sub.teacher_audio_url).trim());
+        const cleanComment = (sub.teacher_comment && typeof sub.teacher_comment === 'string') ? sub.teacher_comment.trim() : '';
+        const hasTextFeedback = Boolean(cleanComment);
+        const showFeedbackBox = isGraded || hasVoiceFeedback || hasTextFeedback;
+        const escDash = (window.CustomAssignmentShared && window.CustomAssignmentShared.escapeHtml)
+          ? window.CustomAssignmentShared.escapeHtml
+          : (s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+        const scoreVal = (sub.score !== null && sub.score !== undefined) ? sub.score : 0;
         const scoreBadge = isGraded
-          ? `<span class="badge-status badge-ongoing">🟢 Đã chấm: ${sub.score}/100</span>`
+          ? `<span class="badge-status badge-ongoing">🟢 Đã chấm: ${scoreVal}/100</span>`
           : `<span class="badge-status badge-paused">🟡 Đã nộp (Chờ cô giáo chấm)</span>`;
 
         speakingPrevSubmissionInfo.innerHTML = `
@@ -1269,27 +1310,23 @@ document.addEventListener('DOMContentLoaded', async function () {
             <span>📌 Bài nộp ghi âm của bạn:</span>
             ${scoreBadge}
           </div>
-          ${isGraded ? `<div style="font-size: 13px; color: #16a34a; font-weight: 700; margin-bottom: 6px;">⚡ Điểm thưởng đạt được: +${Math.round((sub.score / 100) * (assign.reward_xp || 30))} XP</div>` : ''}
+          ${isGraded ? `<div style="font-size: 13px; color: #16a34a; font-weight: 700; margin-bottom: 6px;">⚡ Điểm thưởng đạt được: +${Math.round((scoreVal / 100) * (assign.reward_xp || 30))} XP</div>` : ''}
 
-          <!-- Lời nhận xét bằng giọng nói của cô giáo (nếu có) -->
-          ${sub.teacher_audio_url ? `
-            <div style="margin: 10px 0; background: rgba(59, 130, 246, 0.08); border: 1.5px solid rgba(59, 130, 246, 0.3); border-radius: var(--radius-sm); padding: 10px 14px;">
-              <div style="font-weight: 700; color: var(--primary); font-size: 13px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
-                🎙️ Nhận xét bằng giọng nói của cô giáo:
+          <!-- Khối Lời nhận xét của cô giáo: luôn hiện khi đã chấm hoặc có ít nhất nhận xét chữ / giọng nói -->
+          ${showFeedbackBox ? `
+            <div style="margin: 10px 0; background: rgba(59, 130, 246, 0.08); border: 1.5px solid rgba(59, 130, 246, 0.35); border-radius: var(--radius-sm); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
+              <div style="font-weight: 800; color: var(--text-main); font-size: 13.5px; display: flex; align-items: center; gap: 6px;">
+                🎙️ Lời nhận xét của cô giáo
               </div>
-              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                <button type="button" class="btn btn-primary btn-sm btn-play-teacher-voice" data-url="${sub.teacher_audio_url}">
-                  ▶️ Nghe cô giáo nhận xét
-                </button>
-                <span class="teacher-voice-status" style="font-size: 12px; color: var(--text-muted); font-style: italic;"></span>
-              </div>
-            </div>
-          ` : ''}
-
-          <!-- Lời nhận xét bằng chữ (nếu có) -->
-          ${sub.teacher_comment ? `
-            <div style="color: var(--primary); font-weight: 600; margin: 8px 0; background: var(--bg-card); padding: 10px 14px; border-radius: 6px; border: 1px dashed var(--border-color); line-height: 1.5;">
-              💬 Nhận xét của cô giáo: "${sub.teacher_comment}"
+              ${hasVoiceFeedback ? `<div class="rec-player-slot" id="dash-teacher-voice-slot"></div>` : ''}
+              ${hasTextFeedback ? `
+                <div style="color: var(--text-main); font-weight: 600; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; border: 1px dashed var(--border-color); line-height: 1.5; word-break: break-word;">
+                  💬 "${escDash(cleanComment)}"
+                </div>
+              ` : ''}
+              ${(!hasVoiceFeedback && !hasTextFeedback) ? `
+                <div style="font-size: 12.5px; color: var(--text-muted); font-style: italic;">Cô giáo chưa để lại nhận xét.</div>
+              ` : ''}
             </div>
           ` : ''}
 
@@ -1309,44 +1346,43 @@ document.addEventListener('DOMContentLoaded', async function () {
         `;
 
         // Tải danh sách takes từ database
+        const resolveStudentStrict = (rawPath) => (
+          window.Student && typeof window.Student.getRecordingPlayUrlStrict === 'function'
+            ? window.Student.getRecordingPlayUrlStrict(rawPath)
+            : window.Student.getRecordingPlayUrl(rawPath)
+        );
+
         (async () => {
           const takesContainer = speakingPrevSubmissionInfo.querySelector('#prev-submitted-takes-list');
           if (!takesContainer) return;
           try {
-            let takes = await window.Student.getSubmissionRecordings(sub.id);
-            if (!takes || takes.length === 0) {
+            let takes = await window.Student.getSubmissionRecordings(sub.recording_id || sub.id);
+            if ((!takes || takes.length === 0) && sub.audio_url) {
               takes = [{ id: 'default', position: 1, storage_path: sub.audio_url, duration_seconds: 0 }];
             }
+            if (!takes || takes.length === 0) {
+              takesContainer.innerHTML = '<div style="font-size: 12px; color: var(--text-muted);">Chưa có tệp bản ghi.</div>';
+              return;
+            }
             takesContainer.innerHTML = takes.map((t, idx) => `
-              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--bg-card); padding: 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+              <div style="display: flex; flex-direction: column; gap: 6px; background: var(--bg-subtle); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
                 <div style="display: flex; align-items: center; gap: 8px;">
                   <strong style="font-size: 13px;">🎙️ Bản ghi ${t.position || idx + 1}</strong>
                   ${t.duration_seconds > 0 ? `<span style="font-size: 11px; color: var(--text-muted);">(${formatDuration(t.duration_seconds)})</span>` : ''}
                 </div>
-                <button type="button" class="btn btn-outline btn-sm btn-play-prev-take" data-url="${t.storage_path}" style="font-size: 12px; padding: 2px 10px;">
-                  ▶️ Nghe
-                </button>
+                <div class="rec-player-slot" data-rp-key="student_dash:take:${assign.id}:${t.id || idx}" data-url="${t.storage_path}" data-mime="${t.mime_type || ''}" data-dur="${t.duration_seconds || 0}"></div>
               </div>
             `).join('');
 
-            takesContainer.querySelectorAll('.btn-play-prev-take').forEach(btn => {
-              btn.addEventListener('click', async () => {
-                const rawUrl = btn.dataset.url;
-                const origText = btn.textContent;
-                btn.disabled = true;
-                btn.textContent = '⏳...';
-                try {
-                  const playUrl = await window.Student.getRecordingPlayUrl(rawUrl);
-                  const a = new Audio(playUrl);
-                  a.play();
-                  btn.textContent = '⏸️ Đang phát';
-                  a.onended = () => { btn.textContent = origText; btn.disabled = false; };
-                  a.onerror = () => { btn.textContent = 'Lỗi file'; btn.disabled = false; };
-                } catch (err) {
-                  alert('Lỗi nghe bản ghi: ' + (err.message || err));
-                  btn.textContent = origText;
-                  btn.disabled = false;
-                }
+            takesContainer.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
+              if (!window.RecordingPlayer) return;
+              window.RecordingPlayer.createRecordingPlayer(slot, {
+                trackKey: slot.dataset.rpKey,
+                scope: 'student-speaking',
+                rawPath: slot.dataset.url,
+                mimeType: slot.dataset.mime || '',
+                initialDuration: parseFloat(slot.dataset.dur || '0') || 0,
+                resolveUrl: resolveStudentStrict
               });
             });
           } catch (e) {
@@ -1354,37 +1390,16 @@ document.addEventListener('DOMContentLoaded', async function () {
           }
         })();
 
-        // Gắn sự kiện nghe nhận xét giọng nói của cô giáo
-        const btnTeacherVoice = speakingPrevSubmissionInfo.querySelector('.btn-play-teacher-voice');
-        if (btnTeacherVoice) {
-          btnTeacherVoice.addEventListener('click', async () => {
-            const rawUrl = btnTeacherVoice.dataset.url;
-            const statusSpan = speakingPrevSubmissionInfo.querySelector('.teacher-voice-status');
-            btnTeacherVoice.disabled = true;
-            btnTeacherVoice.textContent = '⏳ Đang tải nhận xét...';
-            if (statusSpan) statusSpan.textContent = 'Đang tải âm thanh...';
-            try {
-              const playUrl = await window.Student.getRecordingPlayUrl(rawUrl);
-              const a = new Audio(playUrl);
-              a.play();
-              btnTeacherVoice.textContent = '⏸️ Đang nghe cô giáo...';
-              if (statusSpan) statusSpan.textContent = 'Đang phát lời nhận xét';
-              a.onended = () => {
-                btnTeacherVoice.textContent = '▶️ Nghe lại nhận xét';
-                btnTeacherVoice.disabled = false;
-                if (statusSpan) statusSpan.textContent = 'Đã nghe xong';
-              };
-              a.onerror = () => {
-                btnTeacherVoice.textContent = '▶️ Nghe cô giáo nhận xét';
-                btnTeacherVoice.disabled = false;
-                if (statusSpan) statusSpan.textContent = 'Lỗi phát file';
-              };
-            } catch (err) {
-              alert('Không thể phát file nhận xét: ' + (err.message || err));
-              btnTeacherVoice.textContent = '▶️ Nghe cô giáo nhận xét';
-              btnTeacherVoice.disabled = false;
-              if (statusSpan) statusSpan.textContent = '';
-            }
+        // Gắn trình phát nhận xét giọng nói của cô giáo
+        const teacherVoiceSlot = speakingPrevSubmissionInfo.querySelector('#dash-teacher-voice-slot');
+        if (teacherVoiceSlot && sub.teacher_audio_url && window.RecordingPlayer) {
+          window.RecordingPlayer.createRecordingPlayer(teacherVoiceSlot, {
+            trackKey: `student_dash:voice:${sub.id}`,
+            scope: 'student-speaking',
+            rawPath: sub.teacher_audio_url,
+            mimeType: sub.teacher_audio_mime || '',
+            initialDuration: Number(sub.teacher_audio_duration || 0),
+            resolveUrl: resolveStudentStrict
           });
         }
 
@@ -1680,6 +1695,102 @@ document.addEventListener('DOMContentLoaded', async function () {
       loadDashboardStudyTime(),
       loadDashboardAssignments()
     ]);
+
+    // Kết nối thông báo chấm bài: đồng bộ badge "Mới" & mở thẳng kết quả khi bấm "Xem kết quả"
+    async function openAssignmentFromNotification(item) {
+      if (!item || !item.assignment_id) return;
+      await loadDashboardAssignments();
+      await refreshDashboardStats(activeClass.id);
+
+      const assign = latestDashboardAssignments.find(x => String(x.id) === String(item.assignment_id));
+      if (!assign) {
+        if (item.type === 'custom_graded' && window.StudentCustomAssignment) {
+          await window.StudentCustomAssignment.openAssignmentModal(item.assignment_id, {
+            attemptId: item.attempt_id || null,
+            onSubmitted: async () => {
+              await loadDashboardAssignments();
+              await refreshDashboardStats(activeClass.id);
+            }
+          });
+        }
+        return;
+      }
+
+      const type = assign.effectiveType || getEffectiveAssignmentType(assign);
+      if (type === 'custom' || item.type === 'custom_graded') {
+        if (window.StudentCustomAssignment) {
+          await window.StudentCustomAssignment.openAssignmentModal(assign.id, {
+            attemptId: item.attempt_id || null,
+            onSubmitted: async () => {
+              await loadDashboardAssignments();
+              await refreshDashboardStats(activeClass.id);
+            }
+          });
+        }
+      } else if (type === 'speaking' || item.type === 'recording_graded') {
+        await openSpeakingModal(assign);
+      } else if (type === 'listening') {
+        openListeningModal(assign);
+      } else {
+        openAssignmentDetailModal(assign);
+      }
+    }
+
+    if (window.StudentNotifications) {
+      let lastUnreadKey = Array.from(window.StudentNotifications.getUnreadAssignmentIds()).sort().join(',');
+      const syncBadgesOnCards = (unreadSet) => {
+        document.querySelectorAll('.badge-notif-new[data-notif-new-for]').forEach(badge => {
+          const aid = badge.getAttribute('data-notif-new-for');
+          badge.style.display = (unreadSet && unreadSet.has(aid)) ? 'inline-flex' : 'none';
+        });
+      };
+
+      window.StudentNotifications.onUnreadChange((unreadSet) => {
+        syncBadgesOnCards(unreadSet);
+        const nextKey = unreadSet ? Array.from(unreadSet).sort().join(',') : '';
+        if (nextKey !== lastUnreadKey) {
+          lastUnreadKey = nextKey;
+          if (unreadSet && unreadSet.size > 0) {
+            void loadDashboardAssignments();
+          }
+        }
+      });
+
+      window.StudentNotifications.setOpenTargetHandler(openAssignmentFromNotification);
+      syncBadgesOnCards(window.StudentNotifications.getUnreadAssignmentIds());
+      void window.StudentNotifications.checkNow({ showPopup: true });
+    }
+
+    // Nếu được điều hướng từ trang khác bằng nút "Xem kết quả" trong popup
+    try {
+      const qParams = new URLSearchParams(window.location.search);
+      const urlAssignId = qParams.get('open_assign');
+      if (urlAssignId) {
+        const urlNotifType = qParams.get('open_notif_type') || '';
+        const urlAttemptId = qParams.get('open_attempt') || null;
+        const urlNotifId = qParams.get('notif_id') || null;
+
+        qParams.delete('open_assign');
+        qParams.delete('open_notif_type');
+        qParams.delete('open_attempt');
+        qParams.delete('notif_id');
+        const nextQuery = qParams.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState({}, document.title, nextUrl);
+
+        if (window.StudentNotifications) {
+          await window.StudentNotifications.markAssignmentRead(urlAssignId);
+        }
+        await openAssignmentFromNotification({
+          id: urlNotifId,
+          assignment_id: urlAssignId,
+          type: urlNotifType,
+          attempt_id: urlAttemptId
+        });
+      }
+    } catch (deepLinkErr) {
+      console.warn('Không mở được bài từ liên kết thông báo:', deepLinkErr);
+    }
 
     // 5. Lấy thứ hạng thật, XP và chuỗi ngày mới nhất của học sinh trong lớp
     await refreshDashboardStats(activeClass.id);

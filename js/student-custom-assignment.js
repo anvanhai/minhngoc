@@ -333,18 +333,31 @@ window.StudentCustomAssignment = (function () {
       }
       const expText = shared.safeStr(chk.explanation, '');
       const ansText = formatExpectedAnswerText(q, chk.answer_payload);
-      const alignHtml = (q.question_type === 'dictation' && chk.detail)
-        ? renderDictationAlignmentBlockHtml(chk.detail, true)
-        : '';
+      const isDict = q.question_type === 'dictation';
 
       box.innerHTML = `
         <div class="ca-feedback-card ${cls}">
           <div style="font-weight: 800; margin-bottom: 4px;">${shared.escapeHtml(titleTxt)}</div>
-          ${alignHtml}
+          ${isDict ? '<div class="dict-align-slot"></div>' : ''}
           ${(!chk.is_correct && ansText) ? `<div style="font-size: 13px; margin-top: 6px; margin-bottom: 4px;">Đáp án đúng: <strong>${shared.escapeHtml(ansText)}</strong></div>` : ''}
           ${expText ? `<div style="font-size: 13px; opacity: 0.95;">💡 ${shared.escapeHtml(expText)}</div>` : ''}
         </div>
       `;
+
+      if (isDict && typeof shared.renderDictationComparison === 'function') {
+        const slot = box.querySelector('.dict-align-slot');
+        if (slot) {
+          const det = (chk.detail && typeof chk.detail === 'object') ? chk.detail : {};
+          const qp = q.question_payload || {};
+          slot.appendChild(shared.renderDictationComparison({
+            alignment: det.alignment,
+            typingMode: det.matched_mode || qp.typing_mode || 'hanzi',
+            canReveal: true,
+            accuracyPercent: det.accuracy_percent,
+            fallbackStudentText: shared.safeStr((answers[q.id] && answers[q.id].text), '')
+          }));
+        }
+      }
     }
 
     function renderQuestionWidget(q, promptBox, bodyHost, isLocked) {
@@ -1553,44 +1566,6 @@ window.StudentCustomAssignment = (function () {
     renderFrame();
   }
 
-  function renderDictationAlignmentBlockHtml(detail, canReveal) {
-    const shared = S();
-    const d = (detail && typeof detail === 'object') ? detail : {};
-    const align = Array.isArray(d.alignment) ? d.alignment : [];
-    if (align.length === 0) return '';
-
-    const tokensHtml = align.map(tok => {
-      if (!tok || typeof tok !== 'object') return '';
-      if (tok.op === 'match' || tok.op === 'ok') {
-        return `<span class="ca-align-tok is-match">${shared.escapeHtml(tok.ch || '')}</span>`;
-      }
-      if (tok.op === 'wrong') {
-        return `<span class="ca-align-tok is-sub">${shared.escapeHtml(tok.ch || '')}</span>`;
-      }
-      if (tok.op === 'sub') {
-        return `<span class="ca-align-tok is-sub" title="Bạn gõ: ${shared.escapeHtml(tok.got || '')} · Đúng: ${shared.escapeHtml(tok.ch || '')}">${shared.escapeHtml(tok.got || '')}</span>`;
-      }
-      if (tok.op === 'del') {
-        if (!canReveal) return '';
-        return `<span class="ca-align-tok is-del" title="Thiếu chữ: ${shared.escapeHtml(tok.ch || '')}">·</span>`;
-      }
-      if (tok.op === 'ins') {
-        return `<span class="ca-align-tok is-ins" title="Dư ký tự">${shared.escapeHtml(tok.got || '')}</span>`;
-      }
-      return '';
-    }).join('');
-
-    return `
-      <div class="ca-dict-alignment-box">${tokensHtml || '<span style="color: var(--text-muted); font-size: 13px;">(Trống)</span>'}</div>
-      <div class="ca-dict-legend">
-        <span><span class="ca-align-tok is-match">Xanh</span>: đúng</span>
-        <span><span class="ca-align-tok is-sub">Đỏ gạch</span>: sai</span>
-        ${canReveal ? '<span><span class="ca-align-tok is-del">·</span>: thiếu chữ</span>' : ''}
-        <span><span class="ca-align-tok is-ins">Gạch ngang</span>: thừa</span>
-      </div>
-    `;
-  }
-
   function formatExpectedAnswerText(q, ans) {
     const shared = S();
     if (!ans) return '';
@@ -1711,7 +1686,7 @@ window.StudentCustomAssignment = (function () {
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 10px;">
-          ${items.map(it => {
+          ${items.map((it, itemIdx) => {
             const tMeta = shared.QUESTION_TYPES[it.question_type] || { icon: '❓', shortLabel: it.question_type };
             const isDict = it.question_type === 'dictation';
             const accPct = (it.detail && it.detail.accuracy_percent !== undefined && it.detail.accuracy_percent !== null)
@@ -1731,7 +1706,6 @@ window.StudentCustomAssignment = (function () {
               const qp = it.question_payload || {};
               const ans = resultData.can_reveal_answers ? (it.answer_payload || {}) : null;
               const exp = resultData.can_reveal_answers ? shared.safeStr(it.explanation, '') : '';
-              const alignBlock = renderDictationAlignmentBlockHtml(it.detail, Boolean(resultData.can_reveal_answers));
               const audioPath = shared.safeStr(qp.audio_path, '');
               const variants = (ans && Array.isArray(ans.accepted_variants)) ? ans.accepted_variants.filter(Boolean) : [];
 
@@ -1743,7 +1717,7 @@ window.StudentCustomAssignment = (function () {
                   </div>
                   <div style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
                   <div style="font-size: 12.5px; color: var(--text-muted); margin-bottom: 2px;">Bài bạn đã gõ:</div>
-                  ${alignBlock || `<div style="font-size: 13px; color: var(--text-main);"><strong>${shared.escapeHtml(formatStudentItemRespText(it))}</strong></div>`}
+                  <div class="dict-align-slot" data-dict-res-idx="${itemIdx}"></div>
 
                   ${resultData.can_reveal_answers ? `
                     <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color); display: flex; flex-direction: column; gap: 4px;">
@@ -1787,6 +1761,25 @@ window.StudentCustomAssignment = (function () {
         </div>
       </div>
     `;
+
+    // Gắn phần tử so sánh dùng chung bằng DOM API (createElement + textContent)
+    if (typeof shared.renderDictationComparison === 'function') {
+      const canReveal = Boolean(resultData.can_reveal_answers);
+      container.querySelectorAll('.dict-align-slot[data-dict-res-idx]').forEach(slot => {
+        const idx = parseInt(slot.dataset.dictResIdx, 10);
+        const it = items[idx];
+        if (!it || it.question_type !== 'dictation') return;
+        const det = (it.detail && typeof it.detail === 'object') ? it.detail : {};
+        const qp = it.question_payload || {};
+        slot.appendChild(shared.renderDictationComparison({
+          alignment: det.alignment,
+          typingMode: det.matched_mode || qp.typing_mode || 'hanzi',
+          canReveal,
+          accuracyPercent: det.accuracy_percent,
+          fallbackStudentText: formatStudentItemRespText(it)
+        }));
+      });
+    }
 
     // Nghe lại âm thanh ở màn hình kết quả (không tính vào lượt nghe)
     container.querySelectorAll('.ca-dict-res-replay-btn').forEach(btn => {
@@ -1908,7 +1901,7 @@ window.StudentCustomAssignment = (function () {
   // ---------------------------------------------------------------------------
   // MỞ MODAL LÀM BÀI PHÍA HỌC VIÊN (DASHBOARD & LESSON)
   // ---------------------------------------------------------------------------
-  async function openAssignmentModal(assignmentId, { onSubmitted = null } = {}) {
+  async function openAssignmentModal(assignmentId, { onSubmitted = null, attemptId = null } = {}) {
     const shared = S();
     const modal = el('modal-custom-assignment-player');
     const titleEl = el('ca-player-modal-title');
@@ -1927,6 +1920,21 @@ window.StudentCustomAssignment = (function () {
 
     try {
       const session = await window.Student.getCustomAssignmentSession(assignmentId);
+      if (attemptId) {
+        try {
+          const a = session.assignment || {};
+          if (titleEl) titleEl.textContent = `🧩 ${a.title || 'Bài tập tự soạn'}`;
+          if (subEl) subEl.textContent = a.description || 'Kết quả chấm điểm từ cô giáo.';
+          const res = await window.Student.getCustomAttemptResult(attemptId);
+          renderResultScreen(bodyEl, res, {
+            isPreview: false,
+            onRetry: async () => openAssignmentModal(assignmentId, { onSubmitted })
+          });
+          return;
+        } catch (detailErr) {
+          console.warn('Không mở thẳng được lượt làm bài, chuyển sang trang tổng quan:', detailErr);
+        }
+      }
       renderSessionOverview(bodyEl, titleEl, subEl, session);
     } catch (err) {
       console.error('Lỗi tải bài tập tự soạn:', err);
@@ -1941,7 +1949,7 @@ window.StudentCustomAssignment = (function () {
         </div>
       `;
       const retry = el('btn-ca-retry-load');
-      if (retry) retry.addEventListener('click', () => openAssignmentModal(assignmentId, { onSubmitted }));
+      if (retry) retry.addEventListener('click', () => openAssignmentModal(assignmentId, { onSubmitted, attemptId }));
     }
   }
 

@@ -270,6 +270,83 @@ window.Student = (function () {
     return data;
   }
 
+  async function enrichAssignmentsWithRecordingFeedback(db, assignments, studentId) {
+    if (!db || !studentId || !Array.isArray(assignments) || assignments.length === 0) {
+      return assignments || [];
+    }
+    const assignIds = assignments.map(a => a && a.id).filter(Boolean);
+    if (assignIds.length === 0) return assignments;
+
+    let recByAssign = new Map();
+    try {
+      const { data: recRows, error: recErr } = await db
+        .from('recording_submissions')
+        .select('id, assignment_id, status, score, audio_url, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, graded_at, created_at')
+        .eq('student_id', studentId)
+        .in('assignment_id', assignIds)
+        .order('created_at', { ascending: false });
+
+      if (recErr) {
+        console.warn('Không thể tải bổ sung recording_submissions cho học viên:', recErr);
+      } else if (Array.isArray(recRows)) {
+        recRows.forEach(r => {
+          if (!r || !r.assignment_id) return;
+          const prev = recByAssign.get(r.assignment_id);
+          if (!prev || (prev.status !== 'graded' && r.status === 'graded')) {
+            recByAssign.set(r.assignment_id, r);
+          }
+        });
+      }
+    } catch (e) {
+      console.warn('Lỗi enrichAssignmentsWithRecordingFeedback:', e);
+    }
+
+    return assignments.map(a => {
+      const rec = recByAssign.get(a.id) || null;
+      const baseSub = a.submission ? { ...a.submission } : null;
+      if (!baseSub && !rec) return a;
+
+      const merged = baseSub ? baseSub : {
+        id: rec.id,
+        student_id: studentId,
+        status: rec.status || 'submitted',
+        completed_at: rec.created_at,
+        score: rec.score,
+        audio_url: rec.audio_url || null,
+        teacher_comment: rec.teacher_comment || null,
+        teacher_audio_url: rec.teacher_audio_url || null,
+        graded_at: rec.graded_at || null
+      };
+
+      if (rec) {
+        merged.recording_id = rec.id;
+        merged.audio_url = merged.audio_url || rec.audio_url || null;
+        merged.teacher_comment = (merged.teacher_comment && String(merged.teacher_comment).trim())
+          ? merged.teacher_comment
+          : (rec.teacher_comment || null);
+        merged.teacher_audio_url = (merged.teacher_audio_url && String(merged.teacher_audio_url).trim())
+          ? merged.teacher_audio_url
+          : (rec.teacher_audio_url || null);
+        merged.teacher_audio_mime = (merged.teacher_audio_mime && String(merged.teacher_audio_mime).trim())
+          ? merged.teacher_audio_mime
+          : (rec.teacher_audio_mime || 'audio/webm');
+        merged.teacher_audio_duration = Number(merged.teacher_audio_duration || rec.teacher_audio_duration || 0);
+        if (rec.status === 'graded') {
+          merged.status = 'graded';
+          if (rec.score !== null && rec.score !== undefined) merged.score = rec.score;
+          merged.graded_at = merged.graded_at || rec.graded_at || null;
+        }
+      }
+
+      const nextStatus = merged.status || a.userStatus;
+      return {
+        ...a,
+        submission: merged,
+        userStatus: nextStatus
+      };
+    });
+  }
+
   /**
    * Lấy danh sách bài tập được giao cho lớp của học sinh kèm trạng thái nộp bài
    */
@@ -288,7 +365,7 @@ window.Student = (function () {
           id, order_index, title_zh, title_vi
         ),
         submissions:assignment_submissions (
-          id, student_id, status, completed_at, score, audio_url, teacher_comment, graded_at
+          id, student_id, status, completed_at, score, audio_url, teacher_comment, teacher_audio_url, graded_at
         )
       `)
       .eq('class_id', classId)
@@ -296,7 +373,7 @@ window.Student = (function () {
 
     if (error) throw error;
 
-    return (assignments || []).map(a => {
+    const mapped = (assignments || []).map(a => {
       const mySub = (a.submissions || []).find(s => s.student_id === studentId);
       const isPastDue = new Date() > new Date(a.due_date);
 
@@ -314,6 +391,8 @@ window.Student = (function () {
         isPastDue
       };
     });
+
+    return enrichAssignmentsWithRecordingFeedback(db, mapped, studentId);
   }
 
   /**
@@ -334,7 +413,7 @@ window.Student = (function () {
           id, order_index, title_zh, title_vi
         ),
         submissions:assignment_submissions (
-          id, student_id, status, completed_at, score, audio_url, teacher_comment, graded_at
+          id, student_id, status, completed_at, score, audio_url, teacher_comment, teacher_audio_url, graded_at
         )
       `)
       .eq('lesson_id', lessonId);
@@ -352,7 +431,7 @@ window.Student = (function () {
       return [];
     }
 
-    return (assignments || []).map(a => {
+    const mapped = (assignments || []).map(a => {
       const mySub = (a.submissions || []).find(s => s.student_id === studentId);
       const isPastDue = a.due_date ? (new Date() > new Date(a.due_date)) : false;
 
@@ -370,6 +449,8 @@ window.Student = (function () {
         isPastDue
       };
     });
+
+    return enrichAssignmentsWithRecordingFeedback(db, mapped, studentId);
   }
 
   /**
@@ -646,6 +727,22 @@ window.Student = (function () {
     if (error || !data) {
       const { data: pubData } = db.storage.from('recordings').getPublicUrl(audioPath);
       return pubData ? pubData.publicUrl : audioPath;
+    }
+    return data.signedUrl;
+  }
+
+  async function getRecordingPlayUrlStrict(audioPath) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối.');
+    if (!audioPath) throw new Error('Thiếu đường dẫn tệp ghi âm.');
+    if (audioPath.startsWith('http://') || audioPath.startsWith('https://')) {
+      return audioPath;
+    }
+    const { data, error } = await db.storage
+      .from('recordings')
+      .createSignedUrl(audioPath, 3600);
+    if (error || !data || !data.signedUrl) {
+      throw (error || new Error('Không tạo được liên kết nghe tệp ghi âm (có thể không đủ quyền đọc).'));
     }
     return data.signedUrl;
   }
@@ -1121,6 +1218,69 @@ window.Student = (function () {
     return data.signedUrl;
   }
 
+  // ===========================================================================
+  // THÔNG BÁO CHẤM BÀI CHO HỌC VIÊN (PHẦN B)
+  // ===========================================================================
+  function isMissingNotifRpcError(err) {
+    const msg = String(err && (err.message || err.details || err) ? (err.message || err.details || err) : '');
+    const code = String(err && err.code ? err.code : '');
+    return code === '42883' || code === 'PGRST202' || msg.includes('Could not find the function') || msg.includes('does not exist');
+  }
+
+  async function getMyPendingNotifications(limit = 5) {
+    const db = getDb();
+    if (!db) return { items: [], total_pending: 0, total_unread: 0, unread_assignment_ids: [] };
+    try {
+      const { data, error } = await db.rpc('get_my_pending_notifications', {
+        p_limit: Math.max(1, Math.min(20, Number(limit) || 5))
+      });
+      if (error) throw error;
+      const payload = (data && typeof data === 'object') ? data : {};
+      return {
+        items: Array.isArray(payload.items) ? payload.items : [],
+        total_pending: Number(payload.total_pending || 0),
+        total_unread: Number(payload.total_unread || 0),
+        unread_assignment_ids: Array.isArray(payload.unread_assignment_ids) ? payload.unread_assignment_ids : []
+      };
+    } catch (err) {
+      if (isMissingNotifRpcError(err)) {
+        return { items: [], total_pending: 0, total_unread: 0, unread_assignment_ids: [], unavailable: true };
+      }
+      throw err;
+    }
+  }
+
+  async function markNotificationPopupShown(ids = []) {
+    const db = getDb();
+    if (!db || !Array.isArray(ids) || ids.length === 0) return 0;
+    try {
+      const { data, error } = await db.rpc('mark_notification_popup_shown', {
+        p_ids: ids
+      });
+      if (error) throw error;
+      return Number(data || 0);
+    } catch (err) {
+      if (isMissingNotifRpcError(err)) return 0;
+      throw err;
+    }
+  }
+
+  async function markNotificationRead({ notificationId = null, assignmentId = null } = {}) {
+    const db = getDb();
+    if (!db || (!notificationId && !assignmentId)) return 0;
+    try {
+      const { data, error } = await db.rpc('mark_notification_read', {
+        p_notification_id: notificationId || null,
+        p_assignment_id: assignmentId || null
+      });
+      if (error) throw error;
+      return Number(data || 0);
+    } catch (err) {
+      if (isMissingNotifRpcError(err)) return 0;
+      throw err;
+    }
+  }
+
   return {
     getActiveClass,
     getCurriculumRoadmap,
@@ -1144,6 +1304,7 @@ window.Student = (function () {
     submitSpeakingAssignment,
     getSubmissionRecordings,
     getRecordingPlayUrl,
+    getRecordingPlayUrlStrict,
     getClassLeaderboard,
     updateDailyStreak,
     getEnrollmentHistory,
@@ -1173,6 +1334,10 @@ window.Student = (function () {
     submitLessonReview,
     getLessonReviewAudioUrl,
     updateNavbarDueBadge,
-    initReviewNavAndReminder
+    initReviewNavAndReminder,
+    // Thông báo chấm bài
+    getMyPendingNotifications,
+    markNotificationPopupShown,
+    markNotificationRead
   };
 })();

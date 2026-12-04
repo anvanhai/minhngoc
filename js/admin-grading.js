@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   const btnRefreshGrading = document.getElementById('btn-refresh-grading');
   const gradingListContainer = document.getElementById('grading-list-container');
   const badgePendingCount = document.getElementById('badge-pending-count');
+  const cardListenedMap = new Map();
 
   function showAlert(msg, type = 'danger') {
     if (!pageAlert) return;
@@ -87,25 +88,13 @@ document.addEventListener('DOMContentLoaded', async function () {
       </div>
     `;
 
-    // Bản đồ theo dõi tiến độ nghe và bản ghi âm nhận xét của giáo viên
+    // Bản đồ lưu nháp nhận xét giọng nói theo từng card
     const cardVoiceDrafts = new Map();
-    const cardListenedMap = new Map();
-    let currentPlayingAudio = null;
 
     function formatDuration(sec) {
       const m = String(Math.floor(sec / 60)).padStart(2, '0');
       const s = String(sec % 60).padStart(2, '0');
       return `${m}:${s}`;
-    }
-
-    function stopCurrentPlayingAudio() {
-      if (currentPlayingAudio) {
-        try {
-          currentPlayingAudio.pause();
-          currentPlayingAudio.currentTime = 0;
-        } catch (e) {}
-        currentPlayingAudio = null;
-      }
     }
 
     try {
@@ -150,10 +139,10 @@ document.addEventListener('DOMContentLoaded', async function () {
         const currentComment = rec.teacher_comment || '';
         const takes = rec.recordings || [];
 
-        // Khởi tạo tập hợp theo dõi tiến độ nghe
-        if (!cardListenedMap.has(rec.id)) {
-          cardListenedMap.set(rec.id, new Set());
-        }
+        // Khởi tạo / khôi phục tập hợp theo dõi tiến độ nghe
+        const listenedSet = cardListenedMap.get(rec.id) || new Set();
+        cardListenedMap.set(rec.id, listenedSet);
+        const allListened = takes.length > 0 && listenedSet.size >= takes.length;
 
         return `
           <div class="grading-card" id="rec-card-${rec.id}" data-student-id="${rec.student_id || ''}" style="${isGraded ? 'opacity: 0.95;' : 'border-left: 4px solid var(--primary);'}">
@@ -200,50 +189,48 @@ document.addEventListener('DOMContentLoaded', async function () {
                   🎙️ Các bản ghi âm của học sinh (${takes.length} bản):
                 </div>
                 <div style="font-size: 12px; color: var(--text-muted);">
-                  Tiến độ nghe: <strong id="listened-counter-${rec.id}" style="color: var(--primary);">0/${takes.length}</strong>
+                  Tiến độ nghe: <strong id="listened-counter-${rec.id}" style="color: ${allListened ? '#16a34a' : 'var(--primary)'};">${listenedSet.size}/${takes.length}</strong>
                 </div>
               </div>
 
-              <div id="takes-list-${rec.id}">
-                ${takes.map((take, tIdx) => `
-                  <div class="take-grading-item" id="take-item-${take.id || tIdx}">
-                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                      <strong style="font-size: 13px; color: var(--text-main);">Bản ghi ${take.position || tIdx + 1}</strong>
-                      ${take.duration_seconds > 0 ? `
-                        <span style="font-size: 11px; background: rgba(59, 130, 246, 0.15); color: var(--primary); padding: 2px 6px; border-radius: 4px; font-weight: 600;">
-                          ${formatDuration(take.duration_seconds)}
-                        </span>
-                      ` : ''}
-                      <span id="badge-listened-${rec.id}-${tIdx}" style="font-size: 11px; color: var(--text-muted); font-style: italic;">
-                        ⚪ Chưa nghe
-                      </span>
+              <div id="takes-list-${rec.id}" style="display: flex; flex-direction: column; gap: 8px;">
+                ${takes.map((take, tIdx) => {
+                  const isTakeListened = listenedSet.has(tIdx);
+                  const takeTrackKey = `grading:take:${rec.id}:${take.id || tIdx}`;
+                  return `
+                    <div class="take-grading-item" id="take-item-${take.id || tIdx}" style="flex-direction: column; align-items: stretch; gap: 8px;">
+                      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                          <strong style="font-size: 13px; color: var(--text-main);">Bản ghi ${take.position || tIdx + 1}</strong>
+                          ${take.duration_seconds > 0 ? `
+                            <span style="font-size: 11px; background: rgba(59, 130, 246, 0.15); color: var(--primary); padding: 2px 6px; border-radius: 4px; font-weight: 600;">
+                              ${formatDuration(take.duration_seconds)}
+                            </span>
+                          ` : ''}
+                          <span id="badge-listened-${rec.id}-${tIdx}" style="font-size: 11px; color: ${isTakeListened ? '#16a34a' : 'var(--text-muted)'}; font-weight: ${isTakeListened ? '700' : '400'}; font-style: ${isTakeListened ? 'normal' : 'italic'};">
+                            ${isTakeListened ? '🟢 Đã nghe' : '⚪ Chưa nghe'}
+                          </span>
+                        </div>
+                        <button type="button" class="btn btn-outline btn-sm btn-delete-take-admin" data-rec-id="${rec.id}" data-take-id="${take.id}" data-track-key="${takeTrackKey}" data-url="${take.storage_path}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 3px 8px; min-height: 36px;" title="Xóa bản ghi này">
+                          🗑️ Xóa bản
+                        </button>
+                      </div>
+                      <div class="rec-player-slot" data-rp-kind="take" data-rp-key="${takeTrackKey}" data-rec-id="${rec.id}" data-take-idx="${tIdx}" data-url="${take.storage_path}" data-mime="${take.mime_type || ''}" data-dur="${take.duration_seconds || 0}"></div>
                     </div>
-
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                      <button type="button" class="btn btn-primary btn-sm btn-play-take" data-rec-id="${rec.id}" data-take-idx="${tIdx}" data-url="${take.storage_path}" style="padding: 3px 12px; font-size: 12px;">
-                        ▶️ Nghe
-                      </button>
-                      <button type="button" class="btn btn-outline btn-sm btn-delete-take-admin" data-rec-id="${rec.id}" data-take-id="${take.id}" data-url="${take.storage_path}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 3px 8px;" title="Xóa bản ghi này">
-                        🗑️ Xóa bản
-                      </button>
-                    </div>
-                  </div>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
 
               <!-- Thanh công cụ âm thanh bổ trợ -->
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px; flex-wrap: wrap; gap: 8px; border-top: 1px dashed var(--border-color); padding-top: 8px;">
-                <div>
-                  ${rec.sample_audio_url ? `
-                    <button type="button" class="btn btn-outline btn-sm btn-play-sample-audio" data-url="${rec.sample_audio_url}" style="font-size: 12px;">
-                      🔊 Nghe audio đọc mẫu
-                    </button>
-                  ` : ''}
+              <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px; border-top: 1px dashed var(--border-color); padding-top: 10px;">
+                ${rec.sample_audio_url ? `
+                  <div class="rec-player-slot" data-rp-kind="sample" data-rp-key="grading:sample:${rec.id}" data-rec-id="${rec.id}" data-url="${rec.sample_audio_url}" data-title="🔊 Audio đọc mẫu"></div>
+                ` : ''}
+                <div style="display: flex; justify-content: flex-end;">
+                  <button type="button" class="btn btn-outline btn-sm btn-delete-recording" data-id="${rec.id}" data-url="${rec.audio_url}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 4px 10px;" title="Xóa toàn bộ bài nộp này">
+                    🗑️ Xóa toàn bộ bài nộp
+                  </button>
                 </div>
-
-                <button type="button" class="btn btn-outline btn-sm btn-delete-recording" data-id="${rec.id}" data-url="${rec.audio_url}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 4px 10px;" title="Xóa toàn bộ bài nộp này">
-                  🗑️ Xóa toàn bộ bài nộp
-                </button>
               </div>
             </div>
 
@@ -271,14 +258,14 @@ document.addEventListener('DOMContentLoaded', async function () {
 
                 <!-- Lời nhận xét giọng nói đã lưu trước đó nếu có -->
                 ${rec.teacher_audio_url ? `
-                  <div id="prev-voice-box-${rec.id}" style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; background: rgba(59, 130, 246, 0.08); padding: 6px 10px; border-radius: 6px;">
-                    <span style="font-size: 12px; color: var(--primary); font-weight: 600;">🟢 Đã có nhận xét giọng nói</span>
-                    <button type="button" class="btn btn-outline btn-sm btn-play-teacher-prev-voice" data-url="${rec.teacher_audio_url}" style="font-size: 11px; padding: 2px 8px;">
-                      ▶️ Nghe lại
-                    </button>
-                    <button type="button" class="btn btn-outline btn-sm btn-rerecord-teacher-voice" data-id="${rec.id}" style="color: var(--warning); border-color: var(--warning); font-size: 11px; padding: 2px 8px;">
-                      🔄 Ghi âm mới (Thay thế)
-                    </button>
+                  <div id="prev-voice-box-${rec.id}" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; background: rgba(59, 130, 246, 0.08); padding: 8px 10px; border-radius: 6px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                      <span style="font-size: 12px; color: var(--primary); font-weight: 600;">🟢 Đã có nhận xét giọng nói</span>
+                      <button type="button" class="btn btn-outline btn-sm btn-rerecord-teacher-voice" data-id="${rec.id}" style="color: var(--warning); border-color: var(--warning); font-size: 11px; padding: 2px 8px;">
+                        🔄 Ghi âm mới (Thay thế)
+                      </button>
+                    </div>
+                    <div class="rec-player-slot" data-rp-kind="prev-voice" data-rp-key="grading:prev-voice:${rec.id}" data-rec-id="${rec.id}" data-url="${rec.teacher_audio_url}" data-mime="${rec.teacher_audio_mime || ''}" data-dur="${rec.teacher_audio_duration || 0}"></div>
                   </div>
                 ` : ''}
 
@@ -320,73 +307,80 @@ document.addEventListener('DOMContentLoaded', async function () {
         `;
       }).join('');
 
-      // Gắn sự kiện nghe từng bản ghi âm con (takes) của học sinh
-      document.querySelectorAll('.btn-play-take').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const recId = btn.dataset.recId;
-          const takeIdx = parseInt(btn.dataset.takeIdx, 10);
-          const rawUrl = btn.dataset.url;
-          const badgeEl = document.getElementById(`badge-listened-${recId}-${takeIdx}`);
-          const counterEl = document.getElementById(`listened-counter-${recId}`);
+      // Khởi tạo trình phát dùng chung (giữ nguyên âm thanh đang chạy nếu chỉ làm mới danh sách)
+      const activeTrackKeys = new Set();
+      const playerInstances = new Map();
+      const resolveStrictUrl = (rawPath) => (
+        window.Admin && typeof window.Admin.getAudioPlayUrlStrict === 'function'
+          ? window.Admin.getAudioPlayUrlStrict(rawPath)
+          : window.Admin.getAudioPlayUrl(rawPath)
+      );
 
-          stopCurrentPlayingAudio();
-          btn.disabled = true;
-          const origText = btn.textContent;
-          btn.textContent = '⏳...';
+      document.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
+        const trackKey = slot.dataset.rpKey;
+        const kind = slot.dataset.rpKind;
+        const rawUrl = slot.dataset.url;
+        if (!trackKey || !rawUrl || !window.RecordingPlayer) return;
 
-          try {
-            const playUrl = await window.Admin.getAudioPlayUrl(rawUrl);
-            const audio = new Audio(playUrl);
-            currentPlayingAudio = audio;
-            audio.play();
-            btn.textContent = '⏸️ Đang phát';
-            btn.disabled = false;
+        activeTrackKeys.add(trackKey);
+        const recId = slot.dataset.recId;
+        const takeIdx = parseInt(slot.dataset.takeIdx, 10);
+        const initialDuration = parseFloat(slot.dataset.dur || '0') || 0;
+        const mimeType = slot.dataset.mime || '';
+        const title = slot.dataset.title || '';
 
-            audio.onended = () => {
-              btn.textContent = origText;
-              // Đánh dấu đã nghe
-              const listenedSet = cardListenedMap.get(recId) || new Set();
-              listenedSet.add(takeIdx);
-              cardListenedMap.set(recId, listenedSet);
+        const playerCtrl = window.RecordingPlayer.createRecordingPlayer(slot, {
+          trackKey,
+          scope: 'admin-grading',
+          rawPath: rawUrl,
+          mimeType,
+          initialDuration,
+          title,
+          resolveUrl: resolveStrictUrl,
+          onEnded: () => {
+            if (kind !== 'take') return;
+            const listenedSet = cardListenedMap.get(recId) || new Set();
+            listenedSet.add(takeIdx);
+            cardListenedMap.set(recId, listenedSet);
 
-              if (badgeEl) {
-                badgeEl.textContent = '🟢 Đã nghe';
-                badgeEl.style.color = '#16a34a';
-                badgeEl.style.fontWeight = '700';
+            const badgeEl = document.getElementById(`badge-listened-${recId}-${takeIdx}`);
+            if (badgeEl) {
+              badgeEl.textContent = '🟢 Đã nghe';
+              badgeEl.style.color = '#16a34a';
+              badgeEl.style.fontWeight = '700';
+              badgeEl.style.fontStyle = 'normal';
+            }
+            const takes = list.find(r => r.id === recId)?.recordings || [];
+            const counterEl = document.getElementById(`listened-counter-${recId}`);
+            if (counterEl) {
+              counterEl.textContent = `${listenedSet.size}/${takes.length}`;
+              if (listenedSet.size >= takes.length) {
+                counterEl.style.color = '#16a34a';
               }
-              const takes = list.find(r => r.id === recId)?.recordings || [];
-              if (counterEl) {
-                counterEl.textContent = `${listenedSet.size}/${takes.length}`;
-                if (listenedSet.size >= takes.length) {
-                  counterEl.style.color = '#16a34a';
-                }
-              }
-            };
-
-            audio.onerror = () => {
-              btn.textContent = origText;
-              alert('Lỗi khi phát file âm thanh.');
-            };
-
-          } catch (err) {
-            alert('Không thể phát file âm thanh: ' + (err.message || err));
-            btn.textContent = origText;
-            btn.disabled = false;
+            }
           }
         });
+        if (playerCtrl) playerInstances.set(trackKey, playerCtrl);
       });
+
+      if (window.RecordingPlayer) {
+        window.RecordingPlayer.pruneScope('admin-grading', activeTrackKeys);
+      }
 
       // Gắn sự kiện xóa một bản ghi con (take)
       document.querySelectorAll('.btn-delete-take-admin').forEach(btn => {
         btn.addEventListener('click', async () => {
-          const recId = btn.dataset.recId;
           const takeId = btn.dataset.takeId;
           const storagePath = btn.dataset.url;
+          const tKey = btn.dataset.trackKey;
 
           if (confirm('Bạn có chắc chắn muốn xóa bản ghi này? File âm thanh trong Storage sẽ bị xóa để giải phóng dung lượng.')) {
             try {
               btn.disabled = true;
               btn.textContent = 'Đang xóa...';
+              if (tKey && playerInstances.has(tKey)) {
+                playerInstances.get(tKey).destroy();
+              }
               await window.Admin.deleteRecordingTake(takeId, storagePath);
               showAlert('Đã xóa bản ghi thành công!', 'success');
               const itemRow = document.getElementById(`take-item-${takeId}`);
@@ -396,46 +390,6 @@ document.addEventListener('DOMContentLoaded', async function () {
               btn.disabled = false;
               btn.textContent = '🗑️ Xóa bản';
             }
-          }
-        });
-      });
-
-      // Gắn sự kiện nghe Audio mẫu
-      document.querySelectorAll('.btn-play-sample-audio').forEach(btn => {
-        btn.addEventListener('click', () => {
-          stopCurrentPlayingAudio();
-          const url = btn.dataset.url;
-          const audio = new Audio(url);
-          currentPlayingAudio = audio;
-          audio.play();
-          btn.textContent = '▶️ Đang phát mẫu...';
-          audio.onended = () => {
-            btn.textContent = '🔊 Nghe audio mẫu';
-          };
-        });
-      });
-
-      // Gắn sự kiện nghe nhận xét cũ của giáo viên
-      document.querySelectorAll('.btn-play-teacher-prev-voice').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          stopCurrentPlayingAudio();
-          const rawUrl = btn.dataset.url;
-          const origText = btn.textContent;
-          btn.disabled = true;
-          btn.textContent = '⏳...';
-          try {
-            const playUrl = await window.Admin.getAudioPlayUrl(rawUrl);
-            const audio = new Audio(playUrl);
-            currentPlayingAudio = audio;
-            audio.play();
-            btn.textContent = '⏸️ Đang phát';
-            btn.disabled = false;
-            audio.onended = () => { btn.textContent = origText; };
-            audio.onerror = () => { btn.textContent = origText; alert('Lỗi phát file nhận xét.'); };
-          } catch (err) {
-            alert('Lỗi nghe nhận xét: ' + (err.message || err));
-            btn.textContent = origText;
-            btn.disabled = false;
           }
         });
       });
@@ -632,9 +586,9 @@ document.addEventListener('DOMContentLoaded', async function () {
             }
 
             const xpBonus = (res && res.xp_awarded > 0)
-              ? ` và tự động cộng +${res.xp_awarded} XP cho học sinh!`
-              : (res && res.already_rewarded ? ' (Điểm XP của bài tập này đã được cộng trước đó)' : '!');
-            showAlert(`Đã lưu điểm ${score}/100${xpBonus}`, 'success');
+              ? ` (+${res.xp_awarded} XP cho học sinh)`
+              : (res && res.already_rewarded ? ' (Điểm XP đã được tính trước đó)' : '');
+            showAlert(`Đã chấm và gửi thông báo cho học viên — Điểm: ${score}/100${xpBonus}.`, 'success');
 
             // Cập nhật lại danh sách và số lượng chờ chấm
             await loadRecordings();
@@ -669,6 +623,13 @@ document.addEventListener('DOMContentLoaded', async function () {
               showAlert('Đã xóa toàn bộ bài ghi âm thành công!', 'success');
               const card = document.getElementById(`rec-card-${recId}`);
               if (card) card.remove();
+              if (window.RecordingPlayer) {
+                const remainingKeys = new Set();
+                gradingListContainer.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(s => {
+                  if (s.dataset.rpKey) remainingKeys.add(s.dataset.rpKey);
+                });
+                window.RecordingPlayer.pruneScope('admin-grading', remainingKeys);
+              }
               updatePendingCount(filterClass.value || null);
             } catch (err) {
               alert('Lỗi xóa bản ghi: ' + (err.message || err));

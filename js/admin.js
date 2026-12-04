@@ -1725,6 +1725,18 @@ window.Admin = (function () {
     return data.signedUrl;
   }
 
+  async function getAudioPlayUrlStrict(audioPath) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối.');
+    if (!audioPath) throw new Error('Thiếu đường dẫn tệp ghi âm.');
+    if (audioPath.startsWith('http://') || audioPath.startsWith('https://')) return audioPath;
+    const { data, error } = await db.storage.from('recordings').createSignedUrl(audioPath, 3600);
+    if (error || !data || !data.signedUrl) {
+      throw (error || new Error('Không tạo được liên kết nghe tệp ghi âm.'));
+    }
+    return data.signedUrl;
+  }
+
   /**
    * Xóa một bản ghi con (take) cụ thể bằng Storage API
    */
@@ -2728,6 +2740,7 @@ window.Admin = (function () {
     getRecordingsForGrading,
     gradeRecording,
     getAudioPlayUrl,
+    getAudioPlayUrlStrict,
     deleteRecordingFile,
     deleteRecordingTake,
     uploadTeacherVoiceFeedback,

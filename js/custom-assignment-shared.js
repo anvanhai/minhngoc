@@ -230,6 +230,11 @@
       .normalize('NFC')
       .toLowerCase();
 
+    // Bỏ nhãn người nói ("A:", "B:", "甲：", "乙：", "男：", "女：", ...) TRƯỚC bước u: -> ü và bỏ dấu câu
+    // Chạy 2 lượt để xử lý nhãn liền nhau như "A:B: ..."; không cắt nhầm "lu:" hay "testA:..."
+    const speakerLabelRe = /(^|[\s。！？!?；;])[a-z甲乙丙丁男女][:：]/g;
+    res = res.replace(speakerLabelRe, '$1').replace(speakerLabelRe, '$1');
+
     // Thứ tự bắt buộc: đổi u: và v -> ü TRƯỚC khi xóa dấu câu (để giữ nguyên ':')
     if (mode === 'pinyin') {
       res = res.replace(/u:/g, 'ü').replace(/v/g, 'ü');
@@ -243,6 +248,397 @@
       res = Array.from(res).map(ch => PINYIN_STRIP_MAP[ch] || ch).join('');
     }
     return res;
+  }
+
+  function makeLegendChip(dotClass, labelText) {
+    const item = document.createElement('span');
+    item.className = 'dict-legend-item';
+    const dot = document.createElement('span');
+    dot.className = `dict-legend-swatch ${dotClass}`;
+    dot.setAttribute('aria-hidden', 'true');
+    const txt = document.createElement('span');
+    txt.textContent = labelText;
+    item.appendChild(dot);
+    item.appendChild(txt);
+    return item;
+  }
+
+  /**
+   * Dựng khối DOM so sánh bài gõ Nghe viết (dùng chung cho học viên, giáo viên và xem trước).
+   * Bắt buộc dựng hoàn toàn bằng createElement + textContent; khi !canReveal tuyệt đối không gắn chữ đúng vào DOM.
+   */
+  function renderDictationComparison({
+    alignment = [],
+    typingMode = 'hanzi',
+    canReveal = true,
+    accuracyPercent = null,
+    fallbackStudentText = ''
+  } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'dict-compare-wrap';
+
+    const allowReveal = Boolean(canReveal);
+    const rawAlign = Array.isArray(alignment)
+      ? alignment.filter(tok => tok && typeof tok === 'object')
+      : [];
+
+    let effMode = typingMode || 'hanzi';
+    if (effMode !== 'hanzi' && effMode !== 'pinyin') {
+      const sampleText = rawAlign
+        .map(t => safeStr(t.got, safeStr(t.ch, '')))
+        .join('') + safeStr(fallbackStudentText, '');
+      effMode = /[\u4E00-\u9FFF\u3400-\u4DBF]/.test(sampleText) ? 'hanzi' : 'pinyin';
+    }
+    const isPinyin = effMode === 'pinyin';
+
+    if (rawAlign.length === 0) {
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'dict-compare-empty';
+      const fallback = safeStr(fallbackStudentText, '').trim();
+      emptyBox.textContent = fallback || '(Chưa nhập câu trả lời)';
+      wrap.appendChild(emptyBox);
+      return wrap;
+    }
+
+    const okCount = rawAlign.filter(tok => tok.op === 'match' || tok.op === 'ok').length;
+    const computedAcc = Math.round((okCount / rawAlign.length) * 100);
+    const hasNumericAcc = (accuracyPercent !== null && accuracyPercent !== undefined && Number.isFinite(Number(accuracyPercent)));
+    const effAcc = hasNumericAcc ? Number(accuracyPercent) : computedAcc;
+    const isDivergent = (effAcc < 30) || (computedAcc < 30);
+
+    const appendLegend = () => {
+      const legend = document.createElement('div');
+      legend.className = 'dict-compare-legend';
+      legend.appendChild(makeLegendChip('is-correct', 'Xanh: đúng'));
+      legend.appendChild(makeLegendChip('is-wrong', 'Xám gạch ngang: sai hoặc thừa'));
+      if (allowReveal) {
+        legend.appendChild(makeLegendChip('is-missing', 'Viền nét đứt: chưa gõ được'));
+      }
+      wrap.appendChild(legend);
+    };
+
+    if (isDivergent) {
+      const note = document.createElement('div');
+      note.className = 'dict-divergent-note';
+      note.textContent = 'Bài làm khác nhiều so với đáp án nên không so từng chữ.';
+      wrap.appendChild(note);
+
+      // Hàng 1: Bài làm của bạn — chữ khớp = xanh, chữ sai/thừa = xám + gạch ngang rõ
+      const studentTokens = [];
+      rawAlign.forEach(tok => {
+        if (tok.op === 'match' || tok.op === 'ok') {
+          const ch = safeStr(tok.ch, '');
+          if (ch) studentTokens.push({ ch, ok: true });
+        } else if (tok.op === 'wrong') {
+          const ch = safeStr(tok.ch, '');
+          if (ch) studentTokens.push({ ch, ok: false, kind: 'wrong' });
+        } else if (tok.op === 'sub') {
+          const got = safeStr(tok.got, '');
+          if (got) studentTokens.push({ ch: got, ok: false, kind: 'wrong' });
+        } else if (tok.op === 'ins') {
+          const got = safeStr(tok.got, '');
+          if (got) studentTokens.push({ ch: got, ok: false, kind: 'extra' });
+        }
+      });
+
+      const rowStudent = document.createElement('div');
+      rowStudent.className = 'dict-divergent-row';
+      const lblStudent = document.createElement('div');
+      lblStudent.className = 'dict-divergent-label';
+      lblStudent.textContent = 'Bài làm của bạn';
+      rowStudent.appendChild(lblStudent);
+
+      const fallbackStr = safeStr(fallbackStudentText, '').trim();
+      const displayTokens = studentTokens.length > 0
+        ? studentTokens
+        : (fallbackStr ? Array.from(fallbackStr.replace(/\s+/g, '')).map(ch => ({ ch, ok: false, kind: 'wrong' })) : []);
+
+      if (displayTokens.length === 0) {
+        const emptyRow = document.createElement('div');
+        emptyRow.className = 'dict-compare-empty';
+        emptyRow.textContent = '(Bỏ trống)';
+        rowStudent.appendChild(emptyRow);
+      } else if (isPinyin) {
+        const pyFlow = document.createElement('div');
+        pyFlow.className = 'dict-pinyin-flow';
+        let pOk = null;
+        let pBuf = '';
+        const flushPyStudent = () => {
+          if (!pBuf) return;
+          const span = document.createElement('span');
+          span.className = pOk ? 'dict-py-tok is-correct' : 'dict-py-tok is-wrong-got';
+          span.textContent = pBuf;
+          span.setAttribute('aria-label', pOk ? 'đúng' : 'sai hoặc thừa');
+          pyFlow.appendChild(span);
+          pBuf = '';
+        };
+        displayTokens.forEach(t => {
+          if (pOk !== t.ok) {
+            flushPyStudent();
+            pOk = t.ok;
+          }
+          pBuf += t.ch;
+        });
+        flushPyStudent();
+        rowStudent.appendChild(pyFlow);
+      } else {
+        const tilesRow = document.createElement('div');
+        tilesRow.className = 'dict-tiles-row';
+        displayTokens.forEach(t => {
+          const tile = document.createElement('span');
+          tile.className = t.ok ? 'dict-tile is-correct' : 'dict-tile is-wrong-got';
+          tile.textContent = t.ch;
+          tile.setAttribute('aria-label', t.ok ? 'đúng' : (t.kind === 'extra' ? 'thừa' : 'sai'));
+          tilesRow.appendChild(tile);
+        });
+        rowStudent.appendChild(tilesRow);
+      }
+      wrap.appendChild(rowStudent);
+
+      // Hàng 2: Đáp án (CHỈ vẽ khi allowReveal === true)
+      // Chữ học viên đã gõ đúng (match) = ô xanh đặc; chữ chưa gõ được (del, sub) = ô viền nét đứt xanh nhạt
+      if (allowReveal) {
+        const expectedTokens = [];
+        rawAlign.forEach(tok => {
+          if (tok.op === 'match') {
+            const ch = safeStr(tok.ch, '');
+            if (ch) expectedTokens.push({ ch, matched: true });
+          } else if (tok.op === 'sub' || tok.op === 'del') {
+            const ch = safeStr(tok.ch, '');
+            if (ch) expectedTokens.push({ ch, matched: false });
+          }
+        });
+
+        if (expectedTokens.length > 0) {
+          const rowAns = document.createElement('div');
+          rowAns.className = 'dict-divergent-row';
+          const lblAns = document.createElement('div');
+          lblAns.className = 'dict-divergent-label is-answer';
+          lblAns.textContent = 'Đáp án';
+          rowAns.appendChild(lblAns);
+
+          if (isPinyin) {
+            const pyFlow = document.createElement('div');
+            pyFlow.className = 'dict-pinyin-flow';
+            let aMatch = null;
+            let aBuf = '';
+            const flushPyAns = () => {
+              if (!aBuf) return;
+              const span = document.createElement('span');
+              span.className = aMatch ? 'dict-py-tok is-correct' : 'dict-py-tok is-missing';
+              span.textContent = aBuf;
+              span.setAttribute('aria-label', aMatch ? 'đúng' : `chưa gõ được ${aBuf}`);
+              pyFlow.appendChild(span);
+              aBuf = '';
+            };
+            expectedTokens.forEach(t => {
+              if (aMatch !== t.matched) {
+                flushPyAns();
+                aMatch = t.matched;
+              }
+              aBuf += t.ch;
+            });
+            flushPyAns();
+            rowAns.appendChild(pyFlow);
+          } else {
+            const tilesRow = document.createElement('div');
+            tilesRow.className = 'dict-tiles-row';
+            expectedTokens.forEach(t => {
+              const tile = document.createElement('span');
+              tile.className = t.matched ? 'dict-tile is-correct' : 'dict-tile is-missing';
+              tile.textContent = t.ch;
+              tile.setAttribute('aria-label', t.matched ? 'đúng' : `chưa gõ được ${t.ch}`);
+              tilesRow.appendChild(tile);
+            });
+            rowAns.appendChild(tilesRow);
+          }
+          wrap.appendChild(rowAns);
+        }
+      }
+
+      appendLegend();
+      return wrap;
+    }
+
+    // Chế độ so từng chữ: Hán tự (ô vuông) hoặc Pinyin (chữ liền)
+    const flowEl = document.createElement('div');
+    flowEl.className = isPinyin ? 'dict-pinyin-flow' : 'dict-tiles-row';
+
+    if (isPinyin) {
+      // Gom nhóm cùng trạng thái (correct, wrong, missing, extra) để chữ Pinyin hiển thị liền mạch, không bị rời từng chữ cái
+      let pendingKind = '';
+      let pendingText = '';
+      const flushPending = () => {
+        if (!pendingKind || !pendingText) return;
+        const el = document.createElement('span');
+        if (pendingKind === 'correct') {
+          el.className = 'dict-py-tok is-correct';
+          el.textContent = pendingText;
+          el.setAttribute('aria-label', 'đúng');
+        } else if (pendingKind === 'wrong') {
+          el.className = 'dict-py-tok is-wrong-got';
+          el.textContent = pendingText;
+          el.setAttribute('aria-label', 'sai');
+        } else if (pendingKind === 'missing') {
+          el.className = 'dict-py-tok is-missing';
+          el.textContent = pendingText;
+          el.setAttribute('aria-label', `thiếu ${pendingText}`);
+        } else if (pendingKind === 'extra') {
+          el.className = 'dict-py-tok is-extra';
+          el.textContent = pendingText;
+          el.setAttribute('aria-label', 'thừa');
+        }
+        flowEl.appendChild(el);
+        pendingKind = '';
+        pendingText = '';
+      };
+
+      rawAlign.forEach(tok => {
+        const op = tok.op;
+        if (op === 'match' || op === 'ok') {
+          const ch = safeStr(tok.ch, '');
+          if (!ch) return;
+          if (pendingKind !== 'correct') { flushPending(); pendingKind = 'correct'; }
+          pendingText += ch;
+        } else if (op === 'wrong') {
+          const gotCh = safeStr(tok.ch, '');
+          if (!gotCh) return;
+          if (pendingKind !== 'wrong') { flushPending(); pendingKind = 'wrong'; }
+          pendingText += gotCh;
+        } else if (op === 'del') {
+          if (!allowReveal) return;
+          const expCh = safeStr(tok.ch, '');
+          if (!expCh) return;
+          if (pendingKind !== 'missing') { flushPending(); pendingKind = 'missing'; }
+          pendingText += expCh;
+        } else if (op === 'ins') {
+          const gotCh = safeStr(tok.got, '');
+          if (!gotCh) return;
+          if (pendingKind !== 'extra') { flushPending(); pendingKind = 'extra'; }
+          pendingText += gotCh;
+        } else if (op === 'sub') {
+          const gotCh = safeStr(tok.got, '');
+          const expCh = safeStr(tok.ch, '');
+          if (!allowReveal) {
+            if (!gotCh) return;
+            if (pendingKind !== 'wrong') { flushPending(); pendingKind = 'wrong'; }
+            pendingText += gotCh;
+            return;
+          }
+          flushPending();
+          const pair = document.createElement('span');
+          pair.className = 'dict-py-pair';
+          const wrongEl = document.createElement('span');
+          wrongEl.className = 'dict-py-tok is-wrong-got';
+          wrongEl.textContent = gotCh;
+          wrongEl.setAttribute('aria-label', `sai, đáp án là ${expCh}`);
+          pair.appendChild(wrongEl);
+          if (expCh) {
+            const fixEl = document.createElement('span');
+            fixEl.className = 'dict-py-tok is-correct-fix';
+            fixEl.textContent = expCh;
+            fixEl.setAttribute('aria-hidden', 'true');
+            pair.appendChild(fixEl);
+          }
+          flowEl.appendChild(pair);
+        }
+      });
+      flushPending();
+    } else {
+      rawAlign.forEach(tok => {
+        const op = tok.op;
+        if (op === 'match' || op === 'ok') {
+          const ch = safeStr(tok.ch, '');
+          if (!ch) return;
+          const el = document.createElement('span');
+          el.className = 'dict-tile is-correct';
+          el.textContent = ch;
+          el.setAttribute('aria-label', 'đúng');
+          flowEl.appendChild(el);
+          return;
+        }
+
+        if (op === 'wrong') {
+          // Dữ liệu ẩn đáp án: ch chứa ký tự học viên gõ; tuyệt đối không có đáp án
+          const gotCh = safeStr(tok.ch, '');
+          if (!gotCh) return;
+          const el = document.createElement('span');
+          el.className = 'dict-tile is-wrong-got';
+          el.textContent = gotCh;
+          el.setAttribute('aria-label', 'sai');
+          flowEl.appendChild(el);
+          return;
+        }
+
+        if (op === 'sub') {
+          const gotCh = safeStr(tok.got, '');
+          const expCh = safeStr(tok.ch, '');
+          if (!allowReveal) {
+            if (!gotCh) return;
+            const el = document.createElement('span');
+            el.className = 'dict-tile is-wrong-got';
+            el.textContent = gotCh;
+            el.setAttribute('aria-label', 'sai');
+            flowEl.appendChild(el);
+            return;
+          }
+          const pair = document.createElement('span');
+          pair.className = 'dict-tile-pair';
+
+          const wrongEl = document.createElement('span');
+          wrongEl.className = 'dict-tile is-wrong-got';
+          wrongEl.textContent = gotCh;
+          wrongEl.setAttribute('aria-label', `sai, đáp án là ${expCh}`);
+          pair.appendChild(wrongEl);
+
+          if (expCh) {
+            const fixEl = document.createElement('span');
+            fixEl.className = 'dict-tile is-correct-fix';
+            fixEl.textContent = expCh;
+            fixEl.setAttribute('aria-hidden', 'true');
+            pair.appendChild(fixEl);
+          }
+          flowEl.appendChild(pair);
+          return;
+        }
+
+        if (op === 'del') {
+          if (!allowReveal) return;
+          const expCh = safeStr(tok.ch, '');
+          if (!expCh) return;
+          const el = document.createElement('span');
+          el.className = 'dict-tile is-missing';
+          el.textContent = expCh;
+          el.setAttribute('aria-label', `thiếu ${expCh}`);
+          flowEl.appendChild(el);
+          return;
+        }
+
+        if (op === 'ins') {
+          const gotCh = safeStr(tok.got, '');
+          if (!gotCh) return;
+          const el = document.createElement('span');
+          el.className = 'dict-tile is-extra';
+          el.textContent = gotCh;
+          el.setAttribute('aria-label', 'thừa');
+          flowEl.appendChild(el);
+        }
+      });
+    }
+
+    if (flowEl.childNodes.length === 0) {
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'dict-compare-empty';
+      const fallback = safeStr(fallbackStudentText, '').trim();
+      emptyBox.textContent = fallback || '(Trống)';
+      wrap.appendChild(emptyBox);
+      return wrap;
+    }
+
+    wrap.appendChild(flowEl);
+    appendLegend();
+
+    return wrap;
   }
 
   function levenshteinAlignJs(refStr, gotStr) {
@@ -1119,6 +1515,7 @@
     normTranslation,
     normDictation,
     levenshteinAlignJs,
+    renderDictationComparison,
     formatDurationSec,
     generateUuidV4,
     countBlanksInPrompt,

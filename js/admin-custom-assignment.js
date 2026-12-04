@@ -2499,6 +2499,24 @@ window.AdminCustomAssignment = (function () {
         const backBtn = el('btn-ca-back-to-class');
         if (backBtn) backBtn.addEventListener('click', fetchAndRender);
 
+        if (typeof shared.renderDictationComparison === 'function') {
+          bodyEl.querySelectorAll('.dict-align-slot[data-dict-teacher-idx]').forEach(slot => {
+            const idx = parseInt(slot.dataset.dictTeacherIdx, 10);
+            const it = items[idx];
+            if (!it || it.question_type !== 'dictation') return;
+            const det = (it.detail && typeof it.detail === 'object' && !Array.isArray(it.detail)) ? it.detail : {};
+            const qp = (it.question_payload && typeof it.question_payload === 'object') ? it.question_payload : {};
+            const resp = (it.response_payload && typeof it.response_payload === 'object') ? it.response_payload : {};
+            slot.appendChild(shared.renderDictationComparison({
+              alignment: det.alignment,
+              typingMode: det.matched_mode || qp.typing_mode || 'hanzi',
+              canReveal: true,
+              accuracyPercent: det.accuracy_percent,
+              fallbackStudentText: shared.safeStr(resp.text, '')
+            }));
+          });
+        }
+
         const sw = el('ca-teacher-attempt-switch');
         if (sw) sw.addEventListener('change', () => openStudentAttemptDetailView(sw.value));
 
@@ -2524,12 +2542,14 @@ window.AdminCustomAssignment = (function () {
             try {
               saveBtn.disabled = true;
               saveBtn.textContent = '⏳ Đang lưu điểm...';
-              await window.Admin.gradeCustomAttemptAnswers(att.id, grades);
+              const gradeRes = await window.Admin.gradeCustomAttemptAnswers(att.id, grades);
               await openStudentAttemptDetailView(att.id);
               const al = el('ca-manual-grade-alert');
               if (al) {
                 al.className = 'alert alert-success show';
-                al.textContent = '✅ Đã lưu điểm chấm tay và cập nhật tổng điểm học viên thành công!';
+                al.textContent = (gradeRes && gradeRes.notification_sent === false)
+                  ? '✅ Đã lưu điểm chấm tay câu này (bài vẫn còn câu khác chờ chấm hoàn tất)!'
+                  : '✅ Đã chấm và gửi thông báo cho học viên!';
               }
             } catch (err) {
               if (shared && typeof shared.logRpcError === 'function') {
@@ -2579,14 +2599,14 @@ window.AdminCustomAssignment = (function () {
         if (!it || typeof it !== 'object') {
           return `<div style="border: 1px solid var(--danger-border); border-radius: var(--radius-sm); padding: 12px 14px; color: var(--danger); font-size: 13px;">⚠️ Câu ${idx + 1}: Dữ liệu bài làm bị lỗi.</div>`;
         }
-        return renderTeacherItemReviewHtml(it);
+        return renderTeacherItemReviewHtml(it, idx);
       } catch (itemErr) {
         console.warn('Lỗi render chi tiết câu hỏi:', itemErr, it);
         return `<div style="border: 1px solid var(--danger-border); border-radius: var(--radius-sm); padding: 12px 14px; color: var(--danger); font-size: 13px;">⚠️ Câu ${shared.escapeHtml(String((it && it.question_order) || (idx + 1)))}: Dữ liệu câu trả lời bị lỗi, không thể hiển thị.</div>`;
       }
     }
 
-    function renderTeacherItemReviewHtml(it) {
+    function renderTeacherItemReviewHtml(it, itemIdx = 0) {
       const shared = S();
       const tMeta = shared.QUESTION_TYPES[it.question_type] || { icon: '❓', shortLabel: shared.safeStr(it.question_type, 'Câu hỏi') };
       const resp = (it.response_payload && typeof it.response_payload === 'object' && !Array.isArray(it.response_payload)) ? it.response_payload : {};
@@ -2662,58 +2682,25 @@ window.AdminCustomAssignment = (function () {
           ? Number(detail.max_plays)
           : (Number.isFinite(Number(qp.max_plays)) ? Number(qp.max_plays) : null);
         const matchedMode = detail ? shared.safeStr(detail.matched_mode, '') : '';
-        const alignArr = (detail && Array.isArray(detail.alignment)) ? detail.alignment : [];
         const scriptPinyin = shared.safeStr(ans.script_pinyin, '').trim();
         const meaningVi = shared.safeStr(ans.meaning_vi, '').trim();
         const variants = Array.isArray(ans.accepted_variants)
           ? ans.accepted_variants.map(v => shared.safeStr(v, '').trim()).filter(Boolean)
           : [];
 
-        let alignTokensHtml = '';
-        if (alignArr.length > 0) {
-          alignTokensHtml = alignArr.map(tok => {
-            if (!tok || typeof tok !== 'object') return '';
-            const op = tok.op;
-            if (op === 'match') {
-              return `<span class="ca-align-tok is-match">${shared.escapeHtml(shared.safeStr(tok.ch, ''))}</span>`;
-            }
-            if (op === 'sub') {
-              const got = shared.safeStr(tok.got, '');
-              const ch = shared.safeStr(tok.ch, '');
-              return `<span class="ca-align-tok is-sub" title="Gõ sai: ${shared.escapeHtml(got)} (Chuẩn: ${shared.escapeHtml(ch)})">${shared.escapeHtml(got)}</span><span class="ca-align-tok is-match" style="font-size:13px;" title="Chữ chuẩn">(${shared.escapeHtml(ch)})</span>`;
-            }
-            if (op === 'del') {
-              const ch = shared.safeStr(tok.ch, '');
-              return `<span class="ca-align-tok is-del" title="Thiếu chữ: ${shared.escapeHtml(ch)}">[thiếu: ${shared.escapeHtml(ch)}]</span>`;
-            }
-            if (op === 'ins') {
-              const got = shared.safeStr(tok.got, '');
-              return `<span class="ca-align-tok is-ins" title="Dư ký tự">${shared.escapeHtml(got)}</span>`;
-            }
-            return '';
-          }).join('');
-        } else if (shared.safeStr(resp.text, '').trim()) {
-          alignTokensHtml = `<span style="color: var(--text-main);">${shared.escapeHtml(shared.safeStr(resp.text, '').trim())}</span>`;
-        } else {
-          alignTokensHtml = '<span style="color: var(--text-muted); font-size: 13px;">Học viên bỏ trống câu này.</span>';
-        }
+        const playsCount = playsUsed !== null ? playsUsed : 0;
+        const playsText = (maxPlays === null || maxPlays === 0)
+          ? `${playsCount} lượt (không giới hạn)`
+          : `${playsCount}/${maxPlays} lượt`;
 
         dictationExtraHtml = `
           <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
             <div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-muted);">
               <span>🎯 Độ chính xác: <strong style="color: var(--text-main);">${acc !== null ? acc + '%' : '—'}</strong></span>
-              <span>🔊 Số lần đã nghe: <strong style="color: var(--text-main);">${playsUsed !== null ? playsUsed : 0}${maxPlays !== null ? '/' + maxPlays : ''} lượt</strong></span>
+              <span>🔊 Số lần đã nghe: <strong style="color: var(--text-main);">${shared.escapeHtml(playsText)}</strong></span>
               ${matchedMode ? `<span>🔎 Khớp theo: <strong style="color: var(--text-main);">${matchedMode === 'pinyin' ? 'Pinyin' : 'Hán tự'}</strong></span>` : ''}
             </div>
-            <div class="ca-dict-alignment-box">${alignTokensHtml}</div>
-            ${alignArr.length > 0 ? `
-              <div class="ca-dict-legend">
-                <span><strong style="color: var(--success);">Xanh:</strong> Đúng</span>
-                <span><strong style="color: var(--danger);">Đỏ gạch ngang:</strong> Gõ sai (kèm chữ chuẩn)</span>
-                <span><strong style="color: var(--danger);">[thiếu: ...]:</strong> Thiếu chữ</span>
-                <span><strong style="color: var(--text-muted);">Xám gạch ngang:</strong> Dư ký tự</span>
-              </div>
-            ` : ''}
+            <div class="dict-align-slot" data-dict-teacher-idx="${itemIdx}"></div>
             ${scriptPinyin ? `<div style="font-size: 12px; color: var(--text-muted);">Pinyin chuẩn: <strong style="color: var(--text-main);">${shared.escapeHtml(scriptPinyin)}</strong></div>` : ''}
             ${meaningVi ? `<div style="font-size: 12px; color: var(--text-muted);">Nghĩa tiếng Việt: <span style="color: var(--text-main);">${shared.escapeHtml(meaningVi)}</span></div>` : ''}
             ${variants.length > 0 ? `<div style="font-size: 12px; color: var(--text-muted);">Đáp án chấp nhận thêm: <span style="color: var(--text-main);">${shared.escapeHtml(variants.join(' | '))}</span></div>` : ''}
