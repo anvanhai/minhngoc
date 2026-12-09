@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Trang thử tạm — So sánh Nghe viết (KHÔNG COMMIT)</title>
-  <link rel="stylesheet" href="css/style.css?v=6.8">
+  <title>Trang thử tạm — So sánh Nghe viết có cấu trúc (KHÔNG COMMIT)</title>
+  <link rel="stylesheet" href="css/style.css?v=7.8">
   <style>
     body {
       padding: 16px;
-      max-width: 900px;
+      max-width: 920px;
       margin: 0 auto;
     }
     .test-case-card {
@@ -24,19 +24,32 @@
       margin-bottom: 6px;
       color: var(--text-main);
     }
+    .parity-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      margin-top: 8px;
+    }
+    .parity-table th, .parity-table td {
+      border: 1px solid var(--border-color);
+      padding: 6px 8px;
+      text-align: left;
+    }
   </style>
 </head>
 <body data-theme="dark">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
-    <h1 style="font-size:18px; margin:0;">🧪 Trang thử tạm hiển thị ô Nghe viết (KHÔNG COMMIT)</h1>
+    <h1 style="font-size:18px; margin:0;">🧪 Trang thử tạm hiển thị Nghe viết giữ cấu trúc script (KHÔNG COMMIT)</h1>
     <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-theme">Đổi sáng / tối</button>
   </div>
+  <div id="parity-host"></div>
   <div id="test-cases-host"></div>
 
-  <script src="js/custom-assignment-shared.js?v=1.6"></script>
+  <script src="js/custom-assignment-shared.js?v=1.7"></script>
   <script>
     (function () {
       const S = window.CustomAssignmentShared;
+      const parityHost = document.getElementById('parity-host');
       const host = document.getElementById('test-cases-host');
 
       document.getElementById('btn-toggle-theme').addEventListener('click', () => {
@@ -45,168 +58,162 @@
         document.body.setAttribute('data-theme', cur);
       });
 
-      // Ca giống trong ảnh (độ chính xác ~7%) với bản chuẩn hóa mới (bỏ nhãn A:/B:)
-      const screenshotGrade = S.gradeQuestionClientPreview({
+      // 1) Bộ kiểm thử đối chiếu buildDictationLayout (JS) với normDictation (cùng đầu vào với SQL kiểm thử)
+      const DIALOGUE_6_INLINE = 'A: 桌子下面有个猫。 B: 那是我的猫，它叫花花。 A: 它很漂亮。 B: 是啊，我觉得它的眼睛最漂亮。 A: 它多大了？ B: 六个月。';
+      const DIALOGUE_6_MULTILINE = 'A: 桌子下面有个猫。\nB: 那是我的猫，它叫花花。\nA: 它很漂亮。\nB: 是啊，我觉得它的眼睛最漂亮。\nA: 它多大了？\nB: 六个月。';
+
+      const parityCases = [
+        { name: 'Hội thoại 6 lượt nhiều dòng', script: DIALOGUE_6_MULTILINE, mode: 'hanzi', ignore: false },
+        { name: 'Hội thoại 6 lượt gõ liền 1 dòng', script: DIALOGUE_6_INLINE, mode: 'hanzi', ignore: false },
+        { name: 'Không nhãn, có xuống dòng', script: '今天天气很好。\n我们去公园吧！', mode: 'hanzi', ignore: false },
+        { name: 'Một cụm ngắn không dấu câu', script: '今天天气很好', mode: 'hanzi', ignore: false },
+        { name: 'Dấu câu toàn góc & bán góc', script: '你好，世界! (测试)... "OK"？', mode: 'hanzi', ignore: false },
+        { name: 'Nhãn A:, 甲：, 男：', script: 'A: 你好。 甲：请问？ 男：谢谢！', mode: 'hanzi', ignore: false },
+        { name: 'Pinyin có lu: và nǚ (có dấu)', script: 'A: nǚ shēng zài lu: guǎn ma?', mode: 'pinyin', ignore: false },
+        { name: 'Pinyin có lu: và nǚ (bỏ dấu)', script: 'A: nǚ shēng zài lu: guǎn ma?', mode: 'pinyin', ignore: true },
+        { name: 'Số & chữ Latin hoa', script: 'A: HSK2级，100分！', mode: 'hanzi', ignore: false }
+      ];
+
+      const parityCard = document.createElement('div');
+      parityCard.className = 'test-case-card';
+      const pTitle = document.createElement('div');
+      pTitle.className = 'test-case-title';
+      pTitle.textContent = '0. Kiểm thử khớp số lượng phần tử "c" trong buildDictationLayout vs normDictation';
+      parityCard.appendChild(pTitle);
+
+      const tbl = document.createElement('table');
+      tbl.className = 'parity-table';
+      tbl.innerHTML = '<thead><tr><th>Ca thử</th><th>Mode</th><th>cCount</th><th>normLen</th><th>Kết quả</th></tr></thead><tbody></tbody>';
+      const tbody = tbl.querySelector('tbody');
+      parityCases.forEach(c => {
+        const lay = S.buildDictationLayout(c.script, c.mode, c.ignore);
+        const norm = S.normDictation(c.script, c.mode, c.ignore);
+        const cCount = lay.filter(t => t.t === 'c').length;
+        const normLen = Array.from(norm).length;
+        const ok = cCount === normLen;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${S.escapeHtml(c.name)}</td><td>${S.escapeHtml(c.mode)}${c.ignore ? ' (no-tone)' : ''}</td><td>${cCount}</td><td>${normLen}</td><td style="font-weight:700;color:${ok ? 'var(--success)' : 'var(--danger)'}">${ok ? 'PASS' : 'FAIL'}</td>`;
+        tbody.appendChild(tr);
+      });
+      parityCard.appendChild(tbl);
+      parityHost.appendChild(parityCard);
+
+      // 2) Các ca hiển thị UI
+      const catMixedGrade = S.gradeQuestionClientPreview({
         question_type: 'dictation',
         points: 1,
         question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
-        answer_payload: {
-          script_hanzi: 'A: 你好！请问张老师在办公室吗？\nB: 他今天去北京开会了，明天上午回来。',
-          accepted_variants: []
-        }
-      }, { text: '你家有几口人？我家有三口人。' });
+        answer_payload: { script_hanzi: DIALOGUE_6_INLINE, accepted_variants: [] }
+      }, { text: '桌子下面有个狗呀那是我的猫叫花花它很漂亮是啊我觉得他的眼睛最漂亮它多大了六个月' });
 
-      // Ca bài làm dài gấp 3 lần đáp án
-      const tripleLenGrade = S.gradeQuestionClientPreview({
+      const catPerfectGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
+        answer_payload: { script_hanzi: DIALOGUE_6_MULTILINE, accepted_variants: [] }
+      }, { text: '桌子下面有个猫那是我的猫它叫花花它很漂亮是啊我觉得它的眼睛最漂亮它多大了六个月' });
+
+      const catDivergentGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
+        answer_payload: { script_hanzi: DIALOGUE_6_INLINE, accepted_variants: [] }
+      }, { text: '你家有几口人？\n我家有三口人。' });
+
+      const pinyinDialogueGrade = S.gradeQuestionClientPreview({
+        question_type: 'dictation',
+        points: 1,
+        question_payload: { typing_mode: 'pinyin', ignore_pinyin_tones: false },
+        answer_payload: { script_pinyin: 'A: nǚ shēng zài lu: guǎn ma?\nB: shì de, tā zài nàr.', accepted_variants: [] }
+      }, { text: 'nǚ shēng zài lǚ guǎn ma shì de tā zài zhèr' });
+
+      const shortPhraseGrade = S.gradeQuestionClientPreview({
         question_type: 'dictation',
         points: 1,
         question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
         answer_payload: { script_hanzi: '今天天气很好', accepted_variants: [] }
-      }, { text: '我觉得今天天气其实非常不错所以我们大家一起去学校图书馆看书吧' });
+      }, { text: '今天大气好' });
 
-      // Ca bài làm toàn sai
-      const allWrongGrade = S.gradeQuestionClientPreview({
-        question_type: 'dictation',
-        points: 1,
-        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
-        answer_payload: { script_hanzi: '今天天气很好', accepted_variants: [] }
-      }, { text: '昨天买水果茶' });
-
-      // Ca bài làm rỗng
-      const emptyGrade = S.gradeQuestionClientPreview({
-        question_type: 'dictation',
-        points: 1,
-        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
-        answer_payload: { script_hanzi: '今天天气很好', accepted_variants: [] }
-      }, { text: '' });
-
-      // Ca hội thoại đúng 100% dù học viên bỏ qua nhãn A:/B:
-      const dialogueOkGrade = S.gradeQuestionClientPreview({
-        question_type: 'dictation',
-        points: 1,
-        question_payload: { typing_mode: 'hanzi', ignore_pinyin_tones: false },
-        answer_payload: { script_hanzi: 'A: 你好吗？\nB: 我很好！', accepted_variants: [] }
-      }, { text: '你好吗我很好' });
+      const hiddenAlign = catMixedGrade.detail.alignment
+        .filter(t => t.op === 'match' || t.op === 'sub' || t.op === 'ins')
+        .map(t => t.op === 'match' ? { op: 'ok', ch: t.ch } : { op: 'wrong', ch: t.got });
 
       const cases = [
         {
-          title: '1. Bài đúng hoàn toàn (Hán tự)',
+          title: '1. Hội thoại 6 lượt (gõ liền 1 dòng) — có sai (猫->狗), thừa (呀 trước dấu 。), thiếu (它), sai (它->他)',
           opts: {
+            alignment: catMixedGrade.detail.alignment,
+            layout: catMixedGrade.detail.layout,
+            typingMode: 'hanzi',
+            canReveal: true,
+            accuracyPercent: catMixedGrade.detail.accuracy_percent,
+            fallbackStudentText: '桌子下面有个狗呀那是我的猫叫花花它很漂亮是啊我觉得他的眼睛最漂亮它多大了六个月'
+          }
+        },
+        {
+          title: '2. Hội thoại 6 lượt — đúng hoàn toàn 100%',
+          opts: {
+            alignment: catPerfectGrade.detail.alignment,
+            layout: catPerfectGrade.detail.layout,
             typingMode: 'hanzi',
             canReveal: true,
             accuracyPercent: 100,
-            alignment: ['今', '天', '天', '气', '很', '好'].map(ch => ({ op: 'match', ch }))
+            fallbackStudentText: '桌子下面有个猫那是我的猫它叫花花它很漂亮是啊我觉得它的眼睛最漂亮它多大了六个月'
           }
         },
         {
-          title: '2. So từng chữ (>=30%): sai 1 chữ kèm chữ đúng không ngắt dòng + thiếu + thừa',
+          title: '3. Độ chính xác < 30% — 2 phần, hàng Bài làm giữ xuống dòng học viên, hàng Đáp án giữ cấu trúc 6 lượt',
           opts: {
+            alignment: catDivergentGrade.detail.alignment,
+            layout: catDivergentGrade.detail.layout,
             typingMode: 'hanzi',
             canReveal: true,
-            accuracyPercent: 57,
-            alignment: [
-              { op: 'match', ch: '今' },
-              { op: 'sub', ch: '天', got: '大' },
-              { op: 'match', ch: '天' },
-              { op: 'del', ch: '气' },
-              { op: 'match', ch: '很' },
-              { op: 'ins', got: '呀' },
-              { op: 'match', ch: '好' }
-            ]
+            accuracyPercent: catDivergentGrade.detail.accuracy_percent,
+            fallbackStudentText: '你家有几口人？\n我家有三口人。'
           }
         },
         {
-          title: '3. Không được xem đáp án (>=30%, ok & wrong — tuyệt đối không lộ chữ đúng)',
+          title: '4. Không được xem đáp án (canReveal=false) — tuyệt đối không lộ nhãn/dấu câu/đáp án, giữ xuống dòng học viên',
           opts: {
+            alignment: hiddenAlign,
+            layout: catMixedGrade.detail.layout, // cố tình truyền vào để chứng minh hàm bỏ qua khi canReveal=false
             typingMode: 'hanzi',
             canReveal: false,
-            accuracyPercent: 67,
-            alignment: [
-              { op: 'ok', ch: '今' },
-              { op: 'wrong', ch: '大' },
-              { op: 'ok', ch: '天' },
-              { op: 'ok', ch: '很' },
-              { op: 'wrong', ch: '呀' },
-              { op: 'ok', ch: '好' }
-            ]
+            accuracyPercent: catMixedGrade.detail.accuracy_percent,
+            fallbackStudentText: '桌子下面有个狗呀那是我的猫叫花花它很漂亮\n是啊我觉得他的眼睛最漂亮它多大了六个月'
           }
         },
         {
-          title: `4. Ca giống trong ảnh (độ chính xác ${screenshotGrade.detail.accuracy_percent}% < 30%, có bản sửa bỏ A:/B:)`,
+          title: '5. Chế độ Pinyin có nhãn, khoảng trắng, dấu câu, lu: & nǚ',
           opts: {
-            typingMode: screenshotGrade.detail.matched_mode,
-            canReveal: true,
-            accuracyPercent: screenshotGrade.detail.accuracy_percent,
-            alignment: screenshotGrade.detail.alignment
-          }
-        },
-        {
-          title: '5. Bài làm khác nhiều (<30%) khi KHÔNG được xem đáp án (chỉ 1 hàng có ô xanh & ô xám gạch)',
-          opts: {
-            typingMode: 'hanzi',
-            canReveal: false,
-            accuracyPercent: 14,
-            alignment: [
-              { op: 'ok', ch: '你' },
-              { op: 'wrong', ch: '家' },
-              { op: 'wrong', ch: '有' },
-              { op: 'wrong', ch: '几' },
-              { op: 'wrong', ch: '口' },
-              { op: 'wrong', ch: '人' },
-              { op: 'wrong', ch: '我' }
-            ]
-          }
-        },
-        {
-          title: `6. Bài làm toàn sai (${allWrongGrade.detail.accuracy_percent}%)`,
-          opts: {
-            typingMode: allWrongGrade.detail.matched_mode,
-            canReveal: true,
-            accuracyPercent: allWrongGrade.detail.accuracy_percent,
-            alignment: allWrongGrade.detail.alignment
-          }
-        },
-        {
-          title: `7. Bài làm rỗng (${emptyGrade.detail.accuracy_percent}%)`,
-          opts: {
-            typingMode: emptyGrade.detail.matched_mode,
-            canReveal: true,
-            accuracyPercent: emptyGrade.detail.accuracy_percent,
-            alignment: emptyGrade.detail.alignment
-          }
-        },
-        {
-          title: `8. Bài làm dài gấp 3 lần đáp án (${tripleLenGrade.detail.accuracy_percent}%)`,
-          opts: {
-            typingMode: tripleLenGrade.detail.matched_mode,
-            canReveal: true,
-            accuracyPercent: tripleLenGrade.detail.accuracy_percent,
-            alignment: tripleLenGrade.detail.alignment
-          }
-        },
-        {
-          title: '9. Chế độ Pinyin (so từng chữ: đúng, sai kèm đúng, thiếu, thừa)',
-          opts: {
+            alignment: pinyinDialogueGrade.detail.alignment,
+            layout: pinyinDialogueGrade.detail.layout,
             typingMode: 'pinyin',
             canReveal: true,
-            accuracyPercent: 71,
-            alignment: [
-              ...'jīntiān'.split('').map(ch => ({ op: 'match', ch })),
-              { op: 'sub', ch: 't', got: 'd' },
-              ...'iānqì'.split('').map(ch => ({ op: 'match', ch })),
-              ...'hěn'.split('').map(ch => ({ op: 'del', ch })),
-              { op: 'ins', got: 'x' },
-              ...'hǎo'.split('').map(ch => ({ op: 'match', ch }))
-            ]
+            accuracyPercent: pinyinDialogueGrade.detail.accuracy_percent,
+            fallbackStudentText: 'nǚ shēng zài lǚ guǎn ma shì de tā zài zhèr'
           }
         },
         {
-          title: `10. Hội thoại A:/B: với chuẩn hóa mới -> ${dialogueOkGrade.detail.accuracy_percent}% (không còn ô a, b)`,
+          title: '6. Cụm ngắn không dấu câu không nhãn — hiển thị như bản hiện tại',
           opts: {
-            typingMode: dialogueOkGrade.detail.matched_mode,
+            alignment: shortPhraseGrade.detail.alignment,
+            layout: shortPhraseGrade.detail.layout,
+            typingMode: 'hanzi',
             canReveal: true,
-            accuracyPercent: dialogueOkGrade.detail.accuracy_percent,
-            alignment: dialogueOkGrade.detail.alignment
+            accuracyPercent: shortPhraseGrade.detail.accuracy_percent,
+            fallbackStudentText: '今天大气好'
+          }
+        },
+        {
+          title: '7. Ca lệch số ký tự giữa layout và alignment — rơi về dải ô phẳng dự phòng kèm console.warn',
+          opts: {
+            alignment: shortPhraseGrade.detail.alignment,
+            layout: S.buildDictationLayout('A: 只有三个字。', 'hanzi', false),
+            typingMode: 'hanzi',
+            canReveal: true,
+            accuracyPercent: shortPhraseGrade.detail.accuracy_percent,
+            fallbackStudentText: '今天大气好'
           }
         }
       ];

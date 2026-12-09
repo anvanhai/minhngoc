@@ -250,6 +250,149 @@
     return res;
   }
 
+  const DICT_PUNCT_CHAR_RE = /^[.,?!;:'"“”‘’。，？！、：；（）()\[\]{}\-—…·~/`\\《》〈〉「」『』【】•_+=*&^%$#@|<>]$/;
+  const DICT_SPEAKER_CHAR_RE = /^[a-z甲乙丙丁男女]$/;
+  const DICT_BOUNDARY_PUNCT_RE = /^[。！？!?；;]$/;
+
+  /**
+   * Phân tích cấu trúc gốc của script Nghe viết (bản JS tương đương _ca_dictation_layout trong SQL).
+   * Trả về mảng phần tử theo đúng thứ tự gốc:
+   *   { t: 'c', ch, ri } (ký tự được chấm, ri = chỉ số trong chuỗi chuẩn hóa)
+   *   { t: 'p', ch }     (dấu câu không chấm)
+   *   { t: 's', label }  (nhãn người nói không chấm)
+   *   { t: 'sp' }        (khoảng trắng)
+   *   { t: 'br' }        (xuống dòng)
+   */
+  function buildDictationLayout(script, mode = 'hanzi', ignorePinyinTones = false) {
+    const effMode = (mode === 'pinyin') ? 'pinyin' : 'hanzi';
+    const raw = String(script == null ? '' : script)
+      .replace(/[\uFEFF\u200B\u200C\u200D\u2060]/g, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .normalize('NFC');
+
+    const rawChars = Array.from(raw);
+    const len = rawChars.length;
+    if (len === 0) return [];
+
+    const hwChars = Array.from(toHalfWidth(raw));
+    const tokens = [];
+    let i = 0;
+    let ri = 0;
+    let atBoundary = true;
+
+    while (i < len) {
+      const ch = rawChars[i];
+      const hw = hwChars[i] !== undefined ? hwChars[i] : ch;
+
+      if (ch === '\n') {
+        tokens.push({ t: 'br' });
+        atBoundary = true;
+        i += 1;
+        continue;
+      }
+
+      if (/^\s$/.test(hw)) {
+        tokens.push({ t: 'sp' });
+        atBoundary = true;
+        i += 1;
+        continue;
+      }
+
+      if (atBoundary && i + 1 < len) {
+        const nextHw = hwChars[i + 1] !== undefined ? hwChars[i + 1] : rawChars[i + 1];
+        if (DICT_SPEAKER_CHAR_RE.test(hw.toLowerCase()) && nextHw === ':') {
+          tokens.push({ t: 's', label: ch });
+          atBoundary = true;
+          i += 2;
+          continue;
+        }
+      }
+
+      if (effMode === 'pinyin' && hw.toLowerCase() === 'u' && i + 1 < len) {
+        const nextHw = hwChars[i + 1] !== undefined ? hwChars[i + 1] : rawChars[i + 1];
+        if (nextHw === ':') {
+          tokens.push({ t: 'c', ch: 'ü', ri });
+          ri += 1;
+          atBoundary = false;
+          i += 2;
+          continue;
+        }
+      }
+
+      if (DICT_PUNCT_CHAR_RE.test(hw)) {
+        tokens.push({ t: 'p', ch });
+        atBoundary = DICT_BOUNDARY_PUNCT_RE.test(hw) || DICT_BOUNDARY_PUNCT_RE.test(ch);
+        i += 1;
+        continue;
+      }
+
+      tokens.push({ t: 'c', ch, ri });
+      ri += 1;
+      atBoundary = false;
+      i += 1;
+    }
+
+    return tokens;
+  }
+
+  /**
+   * Định dạng tóm tắt văn bản script chuẩn (Đáp án chuẩn / Script chuẩn) giữ nguyên xuống dòng
+   * và nhãn người nói dạng nhãn nhỏ (escape HTML toàn bộ nội dung).
+   */
+  function formatStructuredScriptHtml(rawScript) {
+    const str = String(rawScript == null ? '' : rawScript)
+      .replace(/[\uFEFF\u200B\u200C\u200D\u2060]/g, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .trim();
+    if (!str) return '';
+
+    const tokens = buildDictationLayout(str, 'hanzi', false);
+    const hasSpeaker = tokens.some(tok => tok.t === 's');
+    if (!hasSpeaker) {
+      return `<span class="dict-prewrap">${escapeHtml(str)}</span>`;
+    }
+
+    // Nhóm theo từng hàng (mỗi nhãn người nói hoặc xuống dòng bắt đầu 1 hàng mới)
+    const rows = [];
+    let cur = null;
+    const ensureRow = () => {
+      if (!cur) {
+        cur = { label: '', text: '' };
+        rows.push(cur);
+      }
+      return cur;
+    };
+
+    tokens.forEach(tok => {
+      if (tok.t === 'br') {
+        if (cur && (cur.label || cur.text.trim())) {
+          cur = null;
+        }
+        return;
+      }
+      if (tok.t === 's') {
+        cur = { label: tok.label, text: '' };
+        rows.push(cur);
+        return;
+      }
+      const r = ensureRow();
+      if (tok.t === 'sp') {
+        if (r.text.length > 0) r.text += ' ';
+      } else if (tok.t === 'c' || tok.t === 'p') {
+        r.text += tok.ch;
+      }
+    });
+
+    return `<div class="dict-script-summary">${rows.map(r => {
+      const lblHtml = r.label
+        ? `<span class="dict-label is-inline">${escapeHtml(r.label)}:</span>`
+        : '<span class="dict-label is-inline is-empty" aria-hidden="true"></span>';
+      return `<div class="dict-script-summary-row">${lblHtml}<span class="dict-prewrap">${escapeHtml(r.text.trim())}</span></div>`;
+    }).join('')}</div>`;
+  }
+
   function makeLegendChip(dotClass, labelText) {
     const item = document.createElement('span');
     item.className = 'dict-legend-item';
@@ -264,11 +407,82 @@
   }
 
   /**
+   * Chia mảng token của học viên theo đúng các dòng học viên đã gõ (KHÔNG dùng thông tin của script).
+   */
+  function splitStudentTokensByLines(tokens, rawStudentText, effMode) {
+    const raw = String(rawStudentText == null ? '' : rawStudentText)
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n');
+    if (!raw.includes('\n') || !Array.isArray(tokens) || tokens.length === 0) {
+      return [tokens];
+    }
+    const rawLines = raw.split('\n');
+    const lineCounts = rawLines.map(line => Array.from(normDictation(line, effMode, false)).length);
+    const total = lineCounts.reduce((acc, n) => acc + n, 0);
+    if (total !== tokens.length) {
+      return [tokens];
+    }
+    const groups = [];
+    let offset = 0;
+    lineCounts.forEach(cnt => {
+      if (cnt > 0) {
+        groups.push(tokens.slice(offset, offset + cnt));
+        offset += cnt;
+      }
+    });
+    return groups.length > 0 ? groups : [tokens];
+  }
+
+  /**
+   * Nhóm mảng layout thành từng hàng hiển thị (mỗi nhãn người nói hoặc xuống dòng bắt đầu 1 hàng mới).
+   */
+  function groupLayoutIntoRows(layout) {
+    const rows = [];
+    let current = null;
+    const startRow = (speakerLabel = '') => {
+      current = { speakerLabel, tokens: [] };
+      rows.push(current);
+      return current;
+    };
+
+    layout.forEach(tok => {
+      if (!tok || typeof tok !== 'object') return;
+      if (tok.t === 'br') {
+        if (current && (current.speakerLabel || current.tokens.length > 0)) {
+          current = null;
+        }
+        return;
+      }
+      if (tok.t === 's') {
+        startRow(safeStr(tok.label, ''));
+        return;
+      }
+      if (!current) startRow('');
+      // Bỏ khoảng trắng đầu hàng (ví dụ ngay sau "A:" hoặc sau xuống dòng)
+      if (tok.t === 'sp' && current.tokens.length === 0) {
+        return;
+      }
+      current.tokens.push(tok);
+    });
+
+    // Cắt khoảng trắng dư ở cuối mỗi hàng
+    rows.forEach(r => {
+      while (r.tokens.length > 0 && r.tokens[r.tokens.length - 1].t === 'sp') {
+        r.tokens.pop();
+      }
+    });
+
+    return rows.filter(r => r.speakerLabel || r.tokens.length > 0);
+  }
+
+  /**
    * Dựng khối DOM so sánh bài gõ Nghe viết (dùng chung cho học viên, giáo viên và xem trước).
-   * Bắt buộc dựng hoàn toàn bằng createElement + textContent; khi !canReveal tuyệt đối không gắn chữ đúng vào DOM.
+   * Bắt buộc dựng hoàn toàn bằng createElement + textContent; khi !canReveal tuyệt đối không gắn
+   * chữ đúng hay thông tin cấu trúc script (nhãn, dấu câu, số lượt thoại) vào DOM.
    */
   function renderDictationComparison({
     alignment = [],
+    layout = null,
     typingMode = 'hanzi',
     canReveal = true,
     accuracyPercent = null,
@@ -293,7 +507,7 @@
 
     if (rawAlign.length === 0) {
       const emptyBox = document.createElement('div');
-      emptyBox.className = 'dict-compare-empty';
+      emptyBox.className = 'dict-compare-empty dict-prewrap';
       const fallback = safeStr(fallbackStudentText, '').trim();
       emptyBox.textContent = fallback || '(Chưa nhập câu trả lời)';
       wrap.appendChild(emptyBox);
@@ -306,6 +520,43 @@
     const effAcc = hasNumericAcc ? Number(accuracyPercent) : computedAcc;
     const isDivergent = (effAcc < 30) || (computedAcc < 30);
 
+    // Ánh xạ tuần tự alignment -> chỉ số ký tự tham chiếu (ri) & danh sách ins đi kèm
+    const refOps = [];
+    const insBeforeFirst = [];
+    const insAfter = new Map(); // prevRi -> Array<tok>
+    rawAlign.forEach(tok => {
+      const op = tok.op;
+      if (op === 'match' || op === 'sub' || op === 'del') {
+        refOps.push(tok);
+      } else if (op === 'ins') {
+        if (refOps.length === 0) {
+          insBeforeFirst.push(tok);
+        } else {
+          const prevRi = refOps.length - 1;
+          if (!insAfter.has(prevRi)) insAfter.set(prevRi, []);
+          insAfter.get(prevRi).push(tok);
+        }
+      }
+    });
+
+    // Kiểm tra chéo layout CHỈ KHI allowReveal === true
+    let validLayout = null;
+    if (allowReveal && Array.isArray(layout) && layout.length > 0) {
+      const layoutCharCount = layout.filter(tok => tok && tok.t === 'c').length;
+      if (layoutCharCount === refOps.length) {
+        validLayout = layout;
+      } else {
+        console.warn('[Dictation] Lệch số ký tự giữa layout và alignment — dùng hiển thị dự phòng:', {
+          layoutCharCount,
+          refCount: refOps.length
+        });
+      }
+    }
+
+    const hasLayoutMeta = Boolean(
+      allowReveal && validLayout && validLayout.some(tok => tok && (tok.t === 's' || tok.t === 'p'))
+    );
+
     const appendLegend = () => {
       const legend = document.createElement('div');
       legend.className = 'dict-compare-legend';
@@ -315,6 +566,288 @@
         legend.appendChild(makeLegendChip('is-missing', 'Viền nét đứt: chưa gõ được'));
       }
       wrap.appendChild(legend);
+
+      if (hasLayoutMeta) {
+        const metaNote = document.createElement('div');
+        metaNote.className = 'dict-meta-note';
+        metaNote.textContent = 'Dấu câu và nhãn người nói không bị chấm.';
+        wrap.appendChild(metaNote);
+      }
+    };
+
+    const appendStudentTokenLine = (targetParent, tokensLine) => {
+      if (isPinyin) {
+        const pyFlow = document.createElement('div');
+        pyFlow.className = 'dict-pinyin-flow';
+        let pOk = null;
+        let pBuf = '';
+        const flushPy = () => {
+          if (!pBuf) return;
+          const span = document.createElement('span');
+          span.className = pOk ? 'dict-py-tok is-correct' : 'dict-py-tok is-wrong-got';
+          span.textContent = pBuf;
+          span.setAttribute('aria-label', pOk ? 'đúng' : 'sai hoặc thừa');
+          pyFlow.appendChild(span);
+          pBuf = '';
+        };
+        tokensLine.forEach(t => {
+          if (pOk !== t.ok) {
+            flushPy();
+            pOk = t.ok;
+          }
+          pBuf += t.ch;
+        });
+        flushPy();
+        targetParent.appendChild(pyFlow);
+      } else {
+        const tilesRow = document.createElement('div');
+        tilesRow.className = 'dict-tiles-row';
+        tokensLine.forEach(t => {
+          const tile = document.createElement('span');
+          tile.className = t.ok ? 'dict-tile is-correct' : 'dict-tile is-wrong-got';
+          tile.textContent = t.ch;
+          tile.setAttribute('aria-label', t.ok ? 'đúng' : (t.kind === 'extra' ? 'thừa' : 'sai'));
+          tilesRow.appendChild(tile);
+        });
+        targetParent.appendChild(tilesRow);
+      }
+    };
+
+    // Hàm dựng hàng có cấu trúc từ validLayout (dùng chung cho chế độ thường >=30% và hàng Đáp án của <30%)
+    const buildStructuredContainer = ({ divergentAnswerOnly = false } = {}) => {
+      const rows = groupLayoutIntoRows(validLayout);
+      const hasAnySpeaker = rows.some(r => r.speakerLabel);
+      const rowsWrap = document.createElement('div');
+      rowsWrap.className = 'dict-rows-list';
+
+      const isAsciiAlnum = (s) => /^[A-Za-z0-9]$/.test(s || '');
+
+      rows.forEach(r => {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'dict-row';
+
+        if (hasAnySpeaker) {
+          const lbl = document.createElement('span');
+          if (r.speakerLabel) {
+            lbl.className = 'dict-label';
+            lbl.textContent = `${r.speakerLabel}:`;
+            lbl.setAttribute('aria-label', `Người nói ${r.speakerLabel}`);
+          } else {
+            lbl.className = 'dict-label is-empty';
+            lbl.setAttribute('aria-hidden', 'true');
+          }
+          rowEl.appendChild(lbl);
+        }
+
+        const contentEl = document.createElement('div');
+        contentEl.className = `dict-row-content ${isPinyin ? 'dict-pinyin-flow' : 'dict-tiles-row'}`;
+
+        if (isPinyin) {
+          let pendingKind = '';
+          let pendingText = '';
+          const flushPy = () => {
+            if (!pendingKind || !pendingText) return;
+            const span = document.createElement('span');
+            if (pendingKind === 'correct') {
+              span.className = 'dict-py-tok is-correct';
+              span.textContent = pendingText;
+              span.setAttribute('aria-label', 'đúng');
+            } else if (pendingKind === 'missing') {
+              span.className = 'dict-py-tok is-missing';
+              span.textContent = pendingText;
+              span.setAttribute('aria-label', divergentAnswerOnly ? `chưa gõ được ${pendingText}` : `thiếu ${pendingText}`);
+            } else if (pendingKind === 'extra') {
+              span.className = 'dict-py-tok is-extra';
+              span.textContent = pendingText;
+              span.setAttribute('aria-label', 'thừa');
+            }
+            contentEl.appendChild(span);
+            pendingKind = '';
+            pendingText = '';
+          };
+          const pushPy = (kind, text) => {
+            if (!text) return;
+            if (pendingKind !== kind) {
+              flushPy();
+              pendingKind = kind;
+            }
+            pendingText += text;
+          };
+
+          r.tokens.forEach(tok => {
+            if (tok.t === 'sp') {
+              flushPy();
+              const sp = document.createElement('span');
+              sp.className = 'dict-space';
+              sp.textContent = ' ';
+              sp.setAttribute('aria-hidden', 'true');
+              contentEl.appendChild(sp);
+              return;
+            }
+            if (tok.t === 'p') {
+              flushPy();
+              const punct = document.createElement('span');
+              punct.className = 'dict-punct';
+              punct.textContent = safeStr(tok.ch, '');
+              punct.setAttribute('aria-hidden', 'true');
+              contentEl.appendChild(punct);
+              return;
+            }
+            if (tok.t === 'c') {
+              const ri = Number(tok.ri);
+              const dispCh = safeStr(tok.ch, '');
+              const opTok = refOps[ri];
+              if (!opTok) return;
+
+              if (!divergentAnswerOnly && ri === 0 && insBeforeFirst.length > 0) {
+                insBeforeFirst.forEach(insTok => pushPy('extra', safeStr(insTok.got, '')));
+              }
+
+              if (divergentAnswerOnly) {
+                if (opTok.op === 'match') {
+                  pushPy('correct', dispCh || safeStr(opTok.ch, ''));
+                } else {
+                  pushPy('missing', dispCh || safeStr(opTok.ch, ''));
+                }
+                return;
+              }
+
+              if (opTok.op === 'match') {
+                pushPy('correct', dispCh || safeStr(opTok.ch, ''));
+              } else if (opTok.op === 'del') {
+                pushPy('missing', dispCh || safeStr(opTok.ch, ''));
+              } else if (opTok.op === 'sub') {
+                flushPy();
+                const gotCh = safeStr(opTok.got, '');
+                const expCh = dispCh || safeStr(opTok.ch, '');
+                const pair = document.createElement('span');
+                pair.className = 'dict-py-pair';
+                const wrongEl = document.createElement('span');
+                wrongEl.className = 'dict-py-tok is-wrong-got';
+                wrongEl.textContent = gotCh;
+                wrongEl.setAttribute('aria-label', `sai, đáp án là ${expCh}`);
+                pair.appendChild(wrongEl);
+                if (expCh) {
+                  const fixEl = document.createElement('span');
+                  fixEl.className = 'dict-py-tok is-correct-fix';
+                  fixEl.textContent = expCh;
+                  fixEl.setAttribute('aria-hidden', 'true');
+                  pair.appendChild(fixEl);
+                }
+                contentEl.appendChild(pair);
+              }
+
+              if (insAfter.has(ri)) {
+                insAfter.get(ri).forEach(insTok => pushPy('extra', safeStr(insTok.got, '')));
+              }
+            }
+          });
+          flushPy();
+        } else {
+          r.tokens.forEach((tok, idxInRow) => {
+            if (tok.t === 'sp') {
+              const prevTok = r.tokens[idxInRow - 1];
+              const nextTok = r.tokens[idxInRow + 1];
+              if (prevTok && nextTok && prevTok.t === 'c' && nextTok.t === 'c'
+                  && isAsciiAlnum(prevTok.ch) && isAsciiAlnum(nextTok.ch)) {
+                const sp = document.createElement('span');
+                sp.className = 'dict-space';
+                sp.textContent = ' ';
+                sp.setAttribute('aria-hidden', 'true');
+                contentEl.appendChild(sp);
+              }
+              return;
+            }
+            if (tok.t === 'p') {
+              const punct = document.createElement('span');
+              punct.className = 'dict-punct';
+              punct.textContent = safeStr(tok.ch, '');
+              punct.setAttribute('aria-hidden', 'true');
+              contentEl.appendChild(punct);
+              return;
+            }
+            if (tok.t === 'c') {
+              const ri = Number(tok.ri);
+              const dispCh = safeStr(tok.ch, '');
+              const opTok = refOps[ri];
+              if (!opTok) return;
+
+              if (!divergentAnswerOnly && ri === 0 && insBeforeFirst.length > 0) {
+                insBeforeFirst.forEach(insTok => {
+                  const gotCh = safeStr(insTok.got, '');
+                  if (!gotCh) return;
+                  const extraEl = document.createElement('span');
+                  extraEl.className = 'dict-tile is-extra';
+                  extraEl.textContent = gotCh;
+                  extraEl.setAttribute('aria-label', 'thừa');
+                  contentEl.appendChild(extraEl);
+                });
+              }
+
+              if (divergentAnswerOnly) {
+                const tile = document.createElement('span');
+                const matched = (opTok.op === 'match');
+                const showCh = dispCh || safeStr(opTok.ch, '');
+                tile.className = matched ? 'dict-tile is-correct' : 'dict-tile is-missing';
+                tile.textContent = showCh;
+                tile.setAttribute('aria-label', matched ? 'đúng' : `chưa gõ được ${showCh}`);
+                contentEl.appendChild(tile);
+                return;
+              }
+
+              if (opTok.op === 'match') {
+                const el = document.createElement('span');
+                el.className = 'dict-tile is-correct';
+                el.textContent = dispCh || safeStr(opTok.ch, '');
+                el.setAttribute('aria-label', 'đúng');
+                contentEl.appendChild(el);
+              } else if (opTok.op === 'del') {
+                const expCh = dispCh || safeStr(opTok.ch, '');
+                const el = document.createElement('span');
+                el.className = 'dict-tile is-missing';
+                el.textContent = expCh;
+                el.setAttribute('aria-label', `thiếu ${expCh}`);
+                contentEl.appendChild(el);
+              } else if (opTok.op === 'sub') {
+                const gotCh = safeStr(opTok.got, '');
+                const expCh = dispCh || safeStr(opTok.ch, '');
+                const pair = document.createElement('span');
+                pair.className = 'dict-tile-pair';
+                const wrongEl = document.createElement('span');
+                wrongEl.className = 'dict-tile is-wrong-got';
+                wrongEl.textContent = gotCh;
+                wrongEl.setAttribute('aria-label', `sai, đáp án là ${expCh}`);
+                pair.appendChild(wrongEl);
+                if (expCh) {
+                  const fixEl = document.createElement('span');
+                  fixEl.className = 'dict-tile is-correct-fix';
+                  fixEl.textContent = expCh;
+                  fixEl.setAttribute('aria-hidden', 'true');
+                  pair.appendChild(fixEl);
+                }
+                contentEl.appendChild(pair);
+              }
+
+              if (insAfter.has(ri)) {
+                insAfter.get(ri).forEach(insTok => {
+                  const gotCh = safeStr(insTok.got, '');
+                  if (!gotCh) return;
+                  const extraEl = document.createElement('span');
+                  extraEl.className = 'dict-tile is-extra';
+                  extraEl.textContent = gotCh;
+                  extraEl.setAttribute('aria-label', 'thừa');
+                  contentEl.appendChild(extraEl);
+                });
+              }
+            }
+          });
+        }
+
+        rowEl.appendChild(contentEl);
+        rowsWrap.appendChild(rowEl);
+      });
+
+      return rowsWrap;
     };
 
     if (isDivergent) {
@@ -323,7 +856,7 @@
       note.textContent = 'Bài làm khác nhiều so với đáp án nên không so từng chữ.';
       wrap.appendChild(note);
 
-      // Hàng 1: Bài làm của bạn — chữ khớp = xanh, chữ sai/thừa = xám + gạch ngang rõ
+      // Hàng 1: Bài làm của bạn — chữ khớp = xanh, chữ sai/thừa = xám + gạch ngang rõ; giữ xuống dòng của học viên
       const studentTokens = [];
       rawAlign.forEach(tok => {
         if (tok.op === 'match' || tok.op === 'ok') {
@@ -358,101 +891,92 @@
         emptyRow.className = 'dict-compare-empty';
         emptyRow.textContent = '(Bỏ trống)';
         rowStudent.appendChild(emptyRow);
-      } else if (isPinyin) {
-        const pyFlow = document.createElement('div');
-        pyFlow.className = 'dict-pinyin-flow';
-        let pOk = null;
-        let pBuf = '';
-        const flushPyStudent = () => {
-          if (!pBuf) return;
-          const span = document.createElement('span');
-          span.className = pOk ? 'dict-py-tok is-correct' : 'dict-py-tok is-wrong-got';
-          span.textContent = pBuf;
-          span.setAttribute('aria-label', pOk ? 'đúng' : 'sai hoặc thừa');
-          pyFlow.appendChild(span);
-          pBuf = '';
-        };
-        displayTokens.forEach(t => {
-          if (pOk !== t.ok) {
-            flushPyStudent();
-            pOk = t.ok;
-          }
-          pBuf += t.ch;
-        });
-        flushPyStudent();
-        rowStudent.appendChild(pyFlow);
       } else {
-        const tilesRow = document.createElement('div');
-        tilesRow.className = 'dict-tiles-row';
-        displayTokens.forEach(t => {
-          const tile = document.createElement('span');
-          tile.className = t.ok ? 'dict-tile is-correct' : 'dict-tile is-wrong-got';
-          tile.textContent = t.ch;
-          tile.setAttribute('aria-label', t.ok ? 'đúng' : (t.kind === 'extra' ? 'thừa' : 'sai'));
-          tilesRow.appendChild(tile);
-        });
-        rowStudent.appendChild(tilesRow);
+        const studentLineGroups = splitStudentTokensByLines(displayTokens, fallbackStudentText, effMode);
+        if (studentLineGroups.length > 1) {
+          const linesWrap = document.createElement('div');
+          linesWrap.className = 'dict-rows-list';
+          studentLineGroups.forEach(lineTokens => {
+            const lineEl = document.createElement('div');
+            lineEl.className = 'dict-row';
+            appendStudentTokenLine(lineEl, lineTokens);
+            linesWrap.appendChild(lineEl);
+          });
+          rowStudent.appendChild(linesWrap);
+        } else {
+          appendStudentTokenLine(rowStudent, displayTokens);
+        }
       }
       wrap.appendChild(rowStudent);
 
       // Hàng 2: Đáp án (CHỈ vẽ khi allowReveal === true)
-      // Chữ học viên đã gõ đúng (match) = ô xanh đặc; chữ chưa gõ được (del, sub) = ô viền nét đứt xanh nhạt
       if (allowReveal) {
-        const expectedTokens = [];
-        rawAlign.forEach(tok => {
-          if (tok.op === 'match') {
-            const ch = safeStr(tok.ch, '');
-            if (ch) expectedTokens.push({ ch, matched: true });
-          } else if (tok.op === 'sub' || tok.op === 'del') {
-            const ch = safeStr(tok.ch, '');
-            if (ch) expectedTokens.push({ ch, matched: false });
-          }
-        });
-
-        if (expectedTokens.length > 0) {
+        if (validLayout) {
           const rowAns = document.createElement('div');
           rowAns.className = 'dict-divergent-row';
           const lblAns = document.createElement('div');
           lblAns.className = 'dict-divergent-label is-answer';
           lblAns.textContent = 'Đáp án';
           rowAns.appendChild(lblAns);
-
-          if (isPinyin) {
-            const pyFlow = document.createElement('div');
-            pyFlow.className = 'dict-pinyin-flow';
-            let aMatch = null;
-            let aBuf = '';
-            const flushPyAns = () => {
-              if (!aBuf) return;
-              const span = document.createElement('span');
-              span.className = aMatch ? 'dict-py-tok is-correct' : 'dict-py-tok is-missing';
-              span.textContent = aBuf;
-              span.setAttribute('aria-label', aMatch ? 'đúng' : `chưa gõ được ${aBuf}`);
-              pyFlow.appendChild(span);
-              aBuf = '';
-            };
-            expectedTokens.forEach(t => {
-              if (aMatch !== t.matched) {
-                flushPyAns();
-                aMatch = t.matched;
-              }
-              aBuf += t.ch;
-            });
-            flushPyAns();
-            rowAns.appendChild(pyFlow);
-          } else {
-            const tilesRow = document.createElement('div');
-            tilesRow.className = 'dict-tiles-row';
-            expectedTokens.forEach(t => {
-              const tile = document.createElement('span');
-              tile.className = t.matched ? 'dict-tile is-correct' : 'dict-tile is-missing';
-              tile.textContent = t.ch;
-              tile.setAttribute('aria-label', t.matched ? 'đúng' : `chưa gõ được ${t.ch}`);
-              tilesRow.appendChild(tile);
-            });
-            rowAns.appendChild(tilesRow);
-          }
+          rowAns.appendChild(buildStructuredContainer({ divergentAnswerOnly: true }));
           wrap.appendChild(rowAns);
+        } else {
+          const expectedTokens = [];
+          rawAlign.forEach(tok => {
+            if (tok.op === 'match') {
+              const ch = safeStr(tok.ch, '');
+              if (ch) expectedTokens.push({ ch, matched: true });
+            } else if (tok.op === 'sub' || tok.op === 'del') {
+              const ch = safeStr(tok.ch, '');
+              if (ch) expectedTokens.push({ ch, matched: false });
+            }
+          });
+
+          if (expectedTokens.length > 0) {
+            const rowAns = document.createElement('div');
+            rowAns.className = 'dict-divergent-row';
+            const lblAns = document.createElement('div');
+            lblAns.className = 'dict-divergent-label is-answer';
+            lblAns.textContent = 'Đáp án';
+            rowAns.appendChild(lblAns);
+
+            if (isPinyin) {
+              const pyFlow = document.createElement('div');
+              pyFlow.className = 'dict-pinyin-flow';
+              let aMatch = null;
+              let aBuf = '';
+              const flushPyAns = () => {
+                if (!aBuf) return;
+                const span = document.createElement('span');
+                span.className = aMatch ? 'dict-py-tok is-correct' : 'dict-py-tok is-missing';
+                span.textContent = aBuf;
+                span.setAttribute('aria-label', aMatch ? 'đúng' : `chưa gõ được ${aBuf}`);
+                pyFlow.appendChild(span);
+                aBuf = '';
+              };
+              expectedTokens.forEach(t => {
+                if (aMatch !== t.matched) {
+                  flushPyAns();
+                  aMatch = t.matched;
+                }
+                aBuf += t.ch;
+              });
+              flushPyAns();
+              rowAns.appendChild(pyFlow);
+            } else {
+              const tilesRow = document.createElement('div');
+              tilesRow.className = 'dict-tiles-row';
+              expectedTokens.forEach(t => {
+                const tile = document.createElement('span');
+                tile.className = t.matched ? 'dict-tile is-correct' : 'dict-tile is-missing';
+                tile.textContent = t.ch;
+                tile.setAttribute('aria-label', t.matched ? 'đúng' : `chưa gõ được ${t.ch}`);
+                tilesRow.appendChild(tile);
+              });
+              rowAns.appendChild(tilesRow);
+            }
+            wrap.appendChild(rowAns);
+          }
         }
       }
 
@@ -460,7 +984,57 @@
       return wrap;
     }
 
-    // Chế độ so từng chữ: Hán tự (ô vuông) hoặc Pinyin (chữ liền)
+    // Chế độ so từng chữ (>= 30%):
+    // 1) Nếu KHÔNG được xem đáp án -> chỉ vẽ bài học viên (giữ xuống dòng của học viên), tuyệt đối không dùng layout
+    if (!allowReveal) {
+      const hiddenTokens = [];
+      rawAlign.forEach(tok => {
+        if (tok.op === 'match' || tok.op === 'ok') {
+          const ch = safeStr(tok.ch, '');
+          if (ch) hiddenTokens.push({ ch, ok: true });
+        } else if (tok.op === 'wrong') {
+          const ch = safeStr(tok.ch, '');
+          if (ch) hiddenTokens.push({ ch, ok: false, kind: 'wrong' });
+        } else if (tok.op === 'sub' || tok.op === 'ins') {
+          const got = safeStr(tok.got, '');
+          if (got) hiddenTokens.push({ ch: got, ok: false, kind: tok.op === 'ins' ? 'extra' : 'wrong' });
+        }
+      });
+
+      if (hiddenTokens.length === 0) {
+        const emptyBox = document.createElement('div');
+        emptyBox.className = 'dict-compare-empty';
+        emptyBox.textContent = '(Trống)';
+        wrap.appendChild(emptyBox);
+        return wrap;
+      }
+
+      const lineGroups = splitStudentTokensByLines(hiddenTokens, fallbackStudentText, effMode);
+      if (lineGroups.length > 1) {
+        const linesWrap = document.createElement('div');
+        linesWrap.className = 'dict-rows-list';
+        lineGroups.forEach(lineTokens => {
+          const lineEl = document.createElement('div');
+          lineEl.className = 'dict-row';
+          appendStudentTokenLine(lineEl, lineTokens);
+          linesWrap.appendChild(lineEl);
+        });
+        wrap.appendChild(linesWrap);
+      } else {
+        appendStudentTokenLine(wrap, hiddenTokens);
+      }
+      appendLegend();
+      return wrap;
+    }
+
+    // 2) Nếu ĐƯỢC xem đáp án và có layout khớp -> dựng theo đúng cấu trúc script gốc
+    if (validLayout) {
+      wrap.appendChild(buildStructuredContainer({ divergentAnswerOnly: false }));
+      appendLegend();
+      return wrap;
+    }
+
+    // 3) Dự phòng khi không có layout hoặc lệch số ký tự: dải ô phẳng như trước đây
     const flowEl = document.createElement('div');
     flowEl.className = isPinyin ? 'dict-pinyin-flow' : 'dict-tiles-row';
 
@@ -1271,7 +1845,7 @@
         const { distance, alignment } = levenshteinAlignJs(normRef, normInp);
         const acc = Math.max(0, 1 - distance / refLen);
         if (!best || acc > best.acc || (acc === best.acc && distance < best.distance)) {
-          best = { acc, distance, refLen, mode: c.mode, target: c.target, alignment };
+          best = { acc, distance, refLen, mode: c.mode, target: c.target, raw: c.raw, alignment };
         }
         if (distance === 0) break;
       }
@@ -1281,7 +1855,7 @@
           is_correct: false,
           points_earned: 0,
           needs_manual_grading: false,
-          detail: { accuracy_percent: 0, distance: 0, ref_length: 0, matched_mode: typingMode, matched_target: 'main', alignment: [] }
+          detail: { accuracy_percent: 0, distance: 0, ref_length: 0, matched_mode: typingMode, matched_target: 'main', alignment: [], layout: [] }
         };
       }
       const earned = Math.min(pts, Math.max(0, Math.round(best.acc * pts * 100) / 100));
@@ -1296,7 +1870,8 @@
           ref_length: best.refLen,
           matched_mode: best.mode,
           matched_target: best.target,
-          alignment: best.alignment
+          alignment: best.alignment,
+          layout: buildDictationLayout(best.raw, best.mode, ignoreTones)
         }
       };
     }
@@ -1514,6 +2089,8 @@
     normFillBlank,
     normTranslation,
     normDictation,
+    buildDictationLayout,
+    formatStructuredScriptHtml,
     levenshteinAlignJs,
     renderDictationComparison,
     formatDurationSec,

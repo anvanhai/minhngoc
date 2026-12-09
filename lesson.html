@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -7,27 +8,28 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Học Bài — Minh Ngọc HSK</title>
-  <link rel="stylesheet" href="css/style.css?v=7.7">
+  <link rel="stylesheet" href="css/style.css?v=7.8">
   <script>
-    (function(){
+    (function () {
       try {
-        var t = localStorage.getItem('minhngoc_theme') || 
-                sessionStorage.getItem('minhngoc_theme') || 
-                (document.cookie.match(/(?:^|; )minhngoc_theme=(dark|light)/) || [])[1] || 
-                (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        var t = localStorage.getItem('minhngoc_theme') ||
+          sessionStorage.getItem('minhngoc_theme') ||
+          (document.cookie.match(/(?:^|; )minhngoc_theme=(dark|light)/) || [])[1] ||
+          (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
         document.documentElement.setAttribute('data-theme', t);
         document.documentElement.style.colorScheme = t;
         if (document.body) {
           document.body.setAttribute('data-theme', t);
           document.body.style.colorScheme = t;
         }
-      } catch(e) {}
+      } catch (e) { }
     })();
   </script>
   <script src="js/theme.js?v=3.0"></script>
   <style>
     /* Bo góc tròn 100% dạng viên thuốc cho công tắc gạt Sáng/Tối */
-    .theme-switch, .theme-toggle-btn {
+    .theme-switch,
+    .theme-toggle-btn {
       -webkit-appearance: none !important;
       -moz-appearance: none !important;
       appearance: none !important;
@@ -50,6 +52,7 @@
       transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
       box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.12) !important;
     }
+
     .theme-switch-track {
       position: relative !important;
       width: 100% !important;
@@ -60,14 +63,22 @@
       padding: 0 6px !important;
       pointer-events: none !important;
     }
+
     .theme-switch-icon {
       font-size: 13px !important;
       line-height: 1 !important;
       z-index: 1 !important;
       pointer-events: none !important;
     }
-    .theme-switch-icon.sun-icon { opacity: 1 !important; }
-    .theme-switch-icon.moon-icon { opacity: 0.35 !important; }
+
+    .theme-switch-icon.sun-icon {
+      opacity: 1 !important;
+    }
+
+    .theme-switch-icon.moon-icon {
+      opacity: 0.35 !important;
+    }
+
     .theme-switch-thumb {
       position: absolute !important;
       top: 2px !important;
@@ -81,38 +92,63 @@
       z-index: 2 !important;
       pointer-events: none !important;
     }
-    html[data-theme="dark"] { color-scheme: dark !important; background-color: #0b0f19 !important; color: #f8fafc !important; }
-    html[data-theme="light"] { color-scheme: light !important; }
-    html[data-theme="dark"] .theme-switch, body[data-theme="dark"] .theme-switch, .theme-switch.is-dark {
+
+    html[data-theme="dark"] {
+      color-scheme: dark !important;
+      background-color: #0b0f19 !important;
+      color: #f8fafc !important;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light !important;
+    }
+
+    html[data-theme="dark"] .theme-switch,
+    body[data-theme="dark"] .theme-switch,
+    .theme-switch.is-dark {
       background: #1e293b !important;
       border-color: #f87171 !important;
     }
-    html[data-theme="dark"] .theme-switch-thumb, body[data-theme="dark"] .theme-switch-thumb, .theme-switch.is-dark .theme-switch-thumb {
+
+    html[data-theme="dark"] .theme-switch-thumb,
+    body[data-theme="dark"] .theme-switch-thumb,
+    .theme-switch.is-dark .theme-switch-thumb {
       transform: translateX(28px) !important;
       background: #f87171 !important;
       box-shadow: 0 0 10px rgba(248, 113, 113, 0.7) !important;
     }
-    html[data-theme="dark"] .theme-switch-icon.sun-icon, body[data-theme="dark"] .theme-switch-icon.sun-icon, .theme-switch.is-dark .theme-switch-icon.sun-icon {
+
+    html[data-theme="dark"] .theme-switch-icon.sun-icon,
+    body[data-theme="dark"] .theme-switch-icon.sun-icon,
+    .theme-switch.is-dark .theme-switch-icon.sun-icon {
       opacity: 0.35 !important;
     }
-    html[data-theme="dark"] .theme-switch-icon.moon-icon, body[data-theme="dark"] .theme-switch-icon.moon-icon, .theme-switch.is-dark .theme-switch-icon.moon-icon {
+
+    html[data-theme="dark"] .theme-switch-icon.moon-icon,
+    body[data-theme="dark"] .theme-switch-icon.moon-icon,
+    .theme-switch.is-dark .theme-switch-icon.moon-icon {
       opacity: 1 !important;
     }
   </style>
   <!-- Thư viện HanziWriter CDN cho mô phỏng nét viết chữ Hán -->
   <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5.0/dist/hanzi-writer.min.js"></script>
 </head>
+
 <body>
 
   <!-- Thanh tiêu đề bài học gọn gàng cho điện thoại -->
-  <header style="background: var(--bg-card); border-bottom: 1px solid var(--border-color); position: sticky; top: 0; z-index: 50;">
-    <div style="max-width: 640px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;">
-      <a id="btn-back-link" href="curriculum.html" style="font-size: 14px; font-weight: 700; color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px;">
+  <header
+    style="background: var(--bg-card); border-bottom: 1px solid var(--border-color); position: sticky; top: 0; z-index: 50;">
+    <div
+      style="max-width: 640px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;">
+      <a id="btn-back-link" href="curriculum.html"
+        style="font-size: 14px; font-weight: 700; color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px;">
         ← Thoát
       </a>
 
       <div style="text-align: center;">
-        <div id="lesson-header-title" style="font-size: 16px; font-weight: 800; color: var(--text-main); font-family: 'PingFang SC', sans-serif;">
+        <div id="lesson-header-title"
+          style="font-size: 16px; font-weight: 800; color: var(--text-main); font-family: 'PingFang SC', sans-serif;">
           Đang tải bài học...
         </div>
         <div id="lesson-word-counter" style="font-size: 12px; color: var(--text-muted); font-weight: 600;">
@@ -121,12 +157,19 @@
       </div>
 
       <div style="display: flex; align-items: center; gap: 8px;">
-        <a id="lesson-due-pill" href="review.html" style="display: none; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 999px; background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger); font-size: 11.5px; font-weight: 800; text-decoration: none; white-space: nowrap;" title="Chuyển tới trang Ôn tập hôm nay">🧠 Ôn (0)</a>
-        <button type="button" class="theme-switch" id="theme-toggle" aria-label="Chuyển chế độ Sáng / Tối" title="Chuyển chế độ Sáng / Tối" style="-webkit-appearance: none; appearance: none; display: inline-flex; align-items: center; position: relative; width: 56px; height: 28px; padding: 0; margin: 0; border: 1.5px solid var(--border-color, #cbd5e1); border-radius: 999px; background: var(--bg-subtle, #f1f5f9); cursor: pointer; outline: none; box-sizing: border-box; overflow: hidden; vertical-align: middle;" onclick="window.toggleTheme && window.toggleTheme(event)">
-          <span class="theme-switch-track" style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0 5px; pointer-events: none;">
+        <a id="lesson-due-pill" href="review.html"
+          style="display: none; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 999px; background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger); font-size: 11.5px; font-weight: 800; text-decoration: none; white-space: nowrap;"
+          title="Chuyển tới trang Ôn tập hôm nay">🧠 Ôn (0)</a>
+        <button type="button" class="theme-switch" id="theme-toggle" aria-label="Chuyển chế độ Sáng / Tối"
+          title="Chuyển chế độ Sáng / Tối"
+          style="-webkit-appearance: none; appearance: none; display: inline-flex; align-items: center; position: relative; width: 56px; height: 28px; padding: 0; margin: 0; border: 1.5px solid var(--border-color, #cbd5e1); border-radius: 999px; background: var(--bg-subtle, #f1f5f9); cursor: pointer; outline: none; box-sizing: border-box; overflow: hidden; vertical-align: middle;"
+          onclick="window.toggleTheme && window.toggleTheme(event)">
+          <span class="theme-switch-track"
+            style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0 5px; pointer-events: none;">
             <span class="theme-switch-icon sun-icon" style="font-size: 13px; line-height: 1; z-index: 1;">☀️</span>
             <span class="theme-switch-icon moon-icon" style="font-size: 13px; line-height: 1; z-index: 1;">🌙</span>
-            <span class="theme-switch-thumb" style="position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); transition: transform 0.25s ease; z-index: 2;"></span>
+            <span class="theme-switch-thumb"
+              style="position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); transition: transform 0.25s ease; z-index: 2;"></span>
           </span>
         </button>
         <span id="lesson-header-xp" style="font-size: 12px; font-weight: 700; color: #ca8a04;">+50 XP</span>
@@ -158,10 +201,12 @@
 
           <!-- Nút phát âm và xem nét viết -->
           <div style="display: flex; justify-content: center; gap: 10px; margin-bottom: 12px;">
-            <button type="button" id="btn-speak-vocab" class="btn btn-outline btn-sm" style="border-radius: var(--radius-full);">
+            <button type="button" id="btn-speak-vocab" class="btn btn-outline btn-sm"
+              style="border-radius: var(--radius-full);">
               🔊 Nghe phát âm (zh-CN)
             </button>
-            <button type="button" id="btn-toggle-writer" class="btn btn-secondary btn-sm" style="border-radius: var(--radius-full);">
+            <button type="button" id="btn-toggle-writer" class="btn btn-secondary btn-sm"
+              style="border-radius: var(--radius-full);">
               ✍️ Xem nét viết
             </button>
           </div>
@@ -178,12 +223,16 @@
 
           <!-- Câu ví dụ minh họa -->
           <div id="vocab-example-container" class="vocab-example-box" style="display: none;">
-            <div style="font-weight: 700; color: var(--text-muted); font-size: 12px; margin-bottom: 4px;">VÍ DỤ MINH HỌA:</div>
-            <div id="vocab-ex-hanzi" style="font-size: 16px; font-weight: 700; color: var(--primary); font-family: 'PingFang SC', sans-serif;"></div>
+            <div style="font-weight: 700; color: var(--text-muted); font-size: 12px; margin-bottom: 4px;">VÍ DỤ MINH
+              HỌA:</div>
+            <div id="vocab-ex-hanzi"
+              style="font-size: 16px; font-weight: 700; color: var(--primary); font-family: 'PingFang SC', sans-serif;">
+            </div>
             <div id="vocab-ex-pinyin" style="font-size: 13px; color: var(--text-muted); margin: 2px 0;"></div>
             <div id="vocab-ex-vi" style="font-size: 13px; color: var(--text-main);"></div>
             <div style="margin-top: 8px;">
-              <button type="button" id="btn-speak-example" class="btn btn-outline btn-sm" style="padding: 2px 8px; font-size: 12px;">
+              <button type="button" id="btn-speak-example" class="btn btn-outline btn-sm"
+                style="padding: 2px 8px; font-size: 12px;">
                 🔊 Nghe câu ví dụ
               </button>
             </div>
@@ -210,13 +259,16 @@
           <div class="flashcard-inner">
             <!-- MẶT TRƯỚC -->
             <div class="flashcard-face flashcard-front">
-              <span style="font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase;">
+              <span
+                style="font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 12px; text-transform: uppercase;">
                 Mặt trước · Nhìn chữ đoán nghĩa
               </span>
-              <div id="fc-front-hanzi" style="font-size: 72px; font-weight: 800; color: var(--primary); font-family: 'PingFang SC', sans-serif;">
+              <div id="fc-front-hanzi"
+                style="font-size: 72px; font-weight: 800; color: var(--primary); font-family: 'PingFang SC', sans-serif;">
                 字
               </div>
-              <button type="button" id="btn-fc-speak" class="btn btn-outline btn-sm" style="margin-top: 16px; border-radius: var(--radius-full);">
+              <button type="button" id="btn-fc-speak" class="btn btn-outline btn-sm"
+                style="margin-top: 16px; border-radius: var(--radius-full);">
                 🔊 Nghe phát âm
               </button>
               <div class="flashcard-hint">
@@ -226,16 +278,20 @@
 
             <!-- MẶT SAU -->
             <div class="flashcard-face flashcard-back">
-              <span style="font-size: 12px; font-weight: 600; color: var(--primary); margin-bottom: 8px; text-transform: uppercase;">
+              <span
+                style="font-size: 12px; font-weight: 600; color: var(--primary); margin-bottom: 8px; text-transform: uppercase;">
                 Đáp án & Ý nghĩa
               </span>
-              <div id="fc-back-pinyin" style="font-size: 26px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">
+              <div id="fc-back-pinyin"
+                style="font-size: 26px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">
                 zì
               </div>
-              <div id="fc-back-meaning" style="font-size: 22px; font-weight: 800; color: var(--text-main); margin-bottom: 12px;">
+              <div id="fc-back-meaning"
+                style="font-size: 22px; font-weight: 800; color: var(--text-main); margin-bottom: 12px;">
                 Chữ, chữ viết
               </div>
-              <div id="fc-back-example" style="font-size: 13px; color: var(--text-muted); background: var(--bg-subtle); padding: 10px; border-radius: var(--radius-sm); width: 100%; text-align: left;">
+              <div id="fc-back-example"
+                style="font-size: 13px; color: var(--text-muted); background: var(--bg-subtle); padding: 10px; border-radius: var(--radius-sm); width: 100%; text-align: left;">
                 <!-- Ví dụ -->
               </div>
             </div>
@@ -276,32 +332,39 @@
           <h2 style="font-size: 22px; font-weight: 800; color: var(--text-main); margin-bottom: 8px;">
             Kiểm tra Đánh giá Bài học
           </h2>
-          <p style="color: var(--text-muted); font-size: 14px; max-width: 440px; margin: 0 auto 20px auto; line-height: 1.6;">
+          <p
+            style="color: var(--text-muted); font-size: 14px; max-width: 440px; margin: 0 auto 20px auto; line-height: 1.6;">
             Bài kiểm tra gồm các câu hỏi trắc nghiệm từ vựng, phát âm và nghĩa tiếng Việt.
             Bạn cần đạt <strong>từ 80% điểm trở lên</strong> để hoàn thành bài và nhận thưởng XP!
           </p>
-          <button type="button" id="btn-start-quiz" class="btn btn-primary" style="padding: 0 32px; height: 48px; font-size: 16px;">
+          <button type="button" id="btn-start-quiz" class="btn btn-primary"
+            style="padding: 0 32px; height: 48px; font-size: 16px;">
             🚀 Bắt đầu làm bài thi
           </button>
         </div>
 
         <!-- Màn hình 2: Đang làm bài thi -->
         <div id="quiz-playing-card" class="card" style="display: none;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 13px; font-weight: 600; color: var(--text-muted);">
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 13px; font-weight: 600; color: var(--text-muted);">
             <span id="quiz-question-counter">Câu hỏi 1 / 10</span>
             <span id="quiz-score-live" style="color: var(--primary);">Đúng: 0 câu</span>
           </div>
 
           <!-- Câu hỏi -->
-          <div style="text-align: center; padding: 18px 0; border-bottom: 1px solid var(--border-color); margin-bottom: 20px;">
-            <div id="quiz-prompt-type" style="font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px;">
+          <div
+            style="text-align: center; padding: 18px 0; border-bottom: 1px solid var(--border-color); margin-bottom: 20px;">
+            <div id="quiz-prompt-type"
+              style="font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px;">
               Chọn nghĩa đúng của từ sau:
             </div>
-            <div id="quiz-question-hanzi" style="font-size: 54px; font-weight: 800; color: var(--primary); font-family: 'PingFang SC', sans-serif;">
+            <div id="quiz-question-hanzi"
+              style="font-size: 54px; font-weight: 800; color: var(--primary); font-family: 'PingFang SC', sans-serif;">
               忙
             </div>
             <div style="margin-top: 8px;">
-              <button type="button" id="btn-quiz-speak" class="btn btn-outline btn-sm" style="border-radius: var(--radius-full);">
+              <button type="button" id="btn-quiz-speak" class="btn btn-outline btn-sm"
+                style="border-radius: var(--radius-full);">
                 🔊 Nghe phát âm
               </button>
             </div>
@@ -316,10 +379,12 @@
         <!-- Màn hình 3: Kết quả bài kiểm tra -->
         <div id="quiz-result-card" class="card" style="display: none; text-align: center; padding: 36px 20px;">
           <div id="quiz-result-icon" style="font-size: 56px; margin-bottom: 12px;">🎉</div>
-          <h2 id="quiz-result-title" style="font-size: 22px; font-weight: 800; color: var(--text-main); margin-bottom: 8px;">
+          <h2 id="quiz-result-title"
+            style="font-size: 22px; font-weight: 800; color: var(--text-main); margin-bottom: 8px;">
             Chúc mừng bạn đã vượt qua!
           </h2>
-          <div id="quiz-result-score" style="font-size: 32px; font-weight: 800; color: var(--primary); margin-bottom: 8px;">
+          <div id="quiz-result-score"
+            style="font-size: 32px; font-weight: 800; color: var(--primary); margin-bottom: 8px;">
             90%
           </div>
           <p id="quiz-result-desc" style="color: var(--text-muted); font-size: 14px; margin-bottom: 24px;">
@@ -343,42 +408,54 @@
       <div id="mode-slides-container" style="display: none;">
         <!-- Loading spinner -->
         <div id="slides-loading" style="text-align: center; padding: 48px; color: var(--text-muted);">
-          <div class="spinner" style="margin: 0 auto 12px; width: 32px; height: 32px; border: 3px solid var(--border-color); border-top-color: var(--primary); border-radius: 50%; animation: spin 1s linear infinite;"></div>
+          <div class="spinner"
+            style="margin: 0 auto 12px; width: 32px; height: 32px; border: 3px solid var(--border-color); border-top-color: var(--primary); border-radius: 50%; animation: spin 1s linear infinite;">
+          </div>
           <p>Đang tải tài liệu slide bài giảng...</p>
         </div>
 
         <!-- Empty state nếu không có slide -->
-        <div id="slides-empty" class="card" style="display: none; text-align: center; padding: 48px 20px; color: var(--text-muted);">
+        <div id="slides-empty" class="card"
+          style="display: none; text-align: center; padding: 48px 20px; color: var(--text-muted);">
           <div style="font-size: 48px; margin-bottom: 12px;">📑</div>
-          <h3 style="font-size: 18px; font-weight: 700; color: var(--text-main); margin-bottom: 8px;">Chưa có Slide bài giảng</h3>
-          <p style="font-size: 14px; max-width: 480px; margin: 0 auto;">Bài học này hiện chưa có file slide từ giáo viên. Bạn hãy học từ vựng và làm bài kiểm tra nhé!</p>
+          <h3 style="font-size: 18px; font-weight: 700; color: var(--text-main); margin-bottom: 8px;">Chưa có Slide bài
+            giảng</h3>
+          <p style="font-size: 14px; max-width: 480px; margin: 0 auto;">Bài học này hiện chưa có file slide từ giáo
+            viên. Bạn hãy học từ vựng và làm bài kiểm tra nhé!</p>
         </div>
 
         <!-- Slides viewer content -->
         <div id="slides-content" style="display: none;">
           <!-- Slide selection bar & actions -->
-          <div class="card" style="padding: 12px 16px; margin-bottom: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+          <div class="card"
+            style="padding: 12px 16px; margin-bottom: 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <span style="font-weight: 700; font-size: 14px; color: var(--text-main); white-space: nowrap;">📑 Chọn Slide:</span>
+              <span style="font-weight: 700; font-size: 14px; color: var(--text-main); white-space: nowrap;">📑 Chọn
+                Slide:</span>
               <div id="slides-pills-container" style="display: flex; gap: 8px; flex-wrap: wrap;">
                 <!-- Danh sách nút chọn từng slide -->
               </div>
             </div>
             <div id="slide-action-buttons" style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <a id="btn-slide-download" href="#" target="_blank" download class="btn btn-secondary btn-sm" style="display: inline-flex; align-items: center; gap: 6px;">
+              <a id="btn-slide-download" href="#" target="_blank" download class="btn btn-secondary btn-sm"
+                style="display: inline-flex; align-items: center; gap: 6px;">
                 📥 Tải slide về máy
               </a>
-              <a id="btn-slide-fullscreen" href="#" target="_blank" class="btn btn-outline btn-sm" style="display: inline-flex; align-items: center; gap: 6px;">
+              <a id="btn-slide-fullscreen" href="#" target="_blank" class="btn btn-outline btn-sm"
+                style="display: inline-flex; align-items: center; gap: 6px;">
                 🗖 Mở toàn màn hình
               </a>
             </div>
           </div>
 
           <!-- Current Slide Info Header -->
-          <div style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 0 4px;">
+          <div
+            style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 0 4px;">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span id="slide-type-badge" class="badge" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; font-weight: 700; font-size: 11px; padding: 3px 8px; border-radius: 4px;">PDF</span>
-              <h3 id="slide-title-display" style="font-size: 16px; font-weight: 700; margin: 0; color: var(--text-main);">Tiêu đề slide</h3>
+              <span id="slide-type-badge" class="badge"
+                style="background: rgba(239, 68, 68, 0.15); color: #ef4444; font-weight: 700; font-size: 11px; padding: 3px 8px; border-radius: 4px;">PDF</span>
+              <h3 id="slide-title-display"
+                style="font-size: 16px; font-weight: 700; margin: 0; color: var(--text-main);">Tiêu đề slide</h3>
               <span id="slide-size-display" style="font-size: 12px; color: var(--text-muted);">(0 MB)</span>
             </div>
             <div id="slide-mobile-hint" style="font-size: 12px; color: var(--text-muted);">
@@ -387,19 +464,28 @@
           </div>
 
           <!-- PDF Viewer Frame Container -->
-          <div id="slide-pdf-viewer-wrap" class="card" style="padding: 0; overflow: hidden; border-radius: var(--radius-lg); box-shadow: var(--shadow-md); background: #525659;">
-            <iframe id="slide-pdf-iframe" src="" style="width: 100%; height: 75vh; min-height: 520px; border: none; display: block;" allowfullscreen></iframe>
+          <div id="slide-pdf-viewer-wrap" class="card"
+            style="padding: 0; overflow: hidden; border-radius: var(--radius-lg); box-shadow: var(--shadow-md); background: #525659;">
+            <iframe id="slide-pdf-iframe" src=""
+              style="width: 100%; height: 75vh; min-height: 520px; border: none; display: block;"
+              allowfullscreen></iframe>
           </div>
 
           <!-- Non-PDF (PowerPoint .pptx / .ppt) Container -->
-          <div id="slide-pptx-viewer-wrap" class="card" style="display: none; text-align: center; padding: 48px 24px; border-radius: var(--radius-lg); background: var(--bg-card);">
+          <div id="slide-pptx-viewer-wrap" class="card"
+            style="display: none; text-align: center; padding: 48px 24px; border-radius: var(--radius-lg); background: var(--bg-card);">
             <div style="font-size: 64px; margin-bottom: 16px;">📊</div>
-            <h3 id="pptx-title-display" style="font-size: 20px; font-weight: 800; color: var(--text-main); margin-bottom: 8px;">File Slide PowerPoint (.pptx)</h3>
-            <p style="color: var(--text-muted); max-width: 500px; margin: 0 auto 20px; font-size: 14px; line-height: 1.6;">
-              Trình duyệt không hỗ trợ xem trực tiếp định dạng PowerPoint. Bạn vui lòng tải file về máy để trình chiếu trên máy tính hoặc điện thoại bằng Microsoft PowerPoint hoặc WPS Office.
+            <h3 id="pptx-title-display"
+              style="font-size: 20px; font-weight: 800; color: var(--text-main); margin-bottom: 8px;">File Slide
+              PowerPoint (.pptx)</h3>
+            <p
+              style="color: var(--text-muted); max-width: 500px; margin: 0 auto 20px; font-size: 14px; line-height: 1.6;">
+              Trình duyệt không hỗ trợ xem trực tiếp định dạng PowerPoint. Bạn vui lòng tải file về máy để trình chiếu
+              trên máy tính hoặc điện thoại bằng Microsoft PowerPoint hoặc WPS Office.
             </p>
             <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
-              <a id="btn-pptx-download" href="#" target="_blank" download class="btn btn-primary" style="font-size: 15px; padding: 12px 24px; border-radius: var(--radius-full); box-shadow: 0 4px 12px rgba(239, 68, 68, 0.25);">
+              <a id="btn-pptx-download" href="#" target="_blank" download class="btn btn-primary"
+                style="font-size: 15px; padding: 12px 24px; border-radius: var(--radius-full); box-shadow: 0 4px 12px rgba(239, 68, 68, 0.25);">
                 📥 Tải file trình chiếu (<span id="pptx-size-text">0 MB</span>)
               </a>
             </div>
@@ -412,16 +498,19 @@
       <!-- ================================================================= -->
       <div id="mode-assignments-container" style="display: none;">
         <div class="card lr-student-panel-card" style="padding: 24px; border-radius: var(--radius-lg);">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; flex-wrap: wrap; gap: 8px;">
             <div>
-              <h2 id="lesson-review-heading" style="font-size: 18px; font-weight: 700; color: var(--text-main); margin-bottom: 4px;">
+              <h2 id="lesson-review-heading"
+                style="font-size: 18px; font-weight: 700; color: var(--text-main); margin-bottom: 4px;">
                 🎯 Bài Ôn Cuối Bài Học
               </h2>
               <p id="lesson-review-subtitle" style="font-size: 13px; color: var(--text-muted); margin: 0;">
                 Ôn tập củng cố kiến thức của bài học · Tự kiểm tra đáp án ngay · Không giới hạn số lần làm lại.
               </p>
             </div>
-            <span id="lesson-assign-counter" class="badge" style="background: var(--bg-subtle); color: var(--primary); font-size: 12px; font-weight: 700; padding: 4px 10px;">
+            <span id="lesson-assign-counter" class="badge"
+              style="background: var(--bg-subtle); color: var(--primary); font-size: 12px; font-weight: 700; padding: 4px 10px;">
               Đang tải...
             </span>
           </div>
@@ -450,7 +539,8 @@
         <div id="listening-modal-alert" class="alert"></div>
 
         <!-- Trình phát Audio nghe hiểu -->
-        <div style="background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 14px; margin-bottom: 16px; text-align: center;">
+        <div
+          style="background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 14px; margin-bottom: 16px; text-align: center;">
           <div style="font-size: 13px; font-weight: 700; color: var(--text-main); margin-bottom: 8px;">
             🔊 File âm thanh bài nghe:
           </div>
@@ -481,20 +571,26 @@
         <div id="speaking-modal-alert" class="alert"></div>
 
         <!-- Thông tin hạn chót & phần thưởng XP -->
-        <div style="display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; color: var(--text-muted); background: var(--bg-subtle); padding: 8px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
-          <span>⏰ Hạn chót: <strong id="speaking-modal-due" style="color: var(--text-main);">Không giới hạn</strong></span>
+        <div
+          style="display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; color: var(--text-muted); background: var(--bg-subtle); padding: 8px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+          <span>⏰ Hạn chót: <strong id="speaking-modal-due" style="color: var(--text-main);">Không giới
+              hạn</strong></span>
           <span>⚡ Thưởng: <strong id="speaking-modal-xp" style="color: #ca8a04;">+30 XP</strong></span>
         </div>
 
         <!-- Khung Đề bài câu/đoạn tiếng Trung cần đọc -->
-        <div style="background: var(--bg-subtle); border-radius: var(--radius-md); padding: 18px; margin-bottom: 16px; border: 1.5px solid var(--border-color); text-align: center;">
-          <div style="font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">
+        <div
+          style="background: var(--bg-subtle); border-radius: var(--radius-md); padding: 18px; margin-bottom: 16px; border: 1.5px solid var(--border-color); text-align: center;">
+          <div
+            style="font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">
             Đề bài luyện đọc (Phát âm chuẩn theo thanh điệu):
           </div>
-          <div id="speaking-prompt-hanzi" style="font-size: 22px; font-weight: 800; color: var(--text-main); font-family: 'PingFang SC', sans-serif; line-height: 1.5; margin-bottom: 6px;">
+          <div id="speaking-prompt-hanzi"
+            style="font-size: 22px; font-weight: 800; color: var(--text-main); font-family: 'PingFang SC', sans-serif; line-height: 1.5; margin-bottom: 6px;">
             Đang tải đề bài...
           </div>
-          <div id="speaking-prompt-pinyin" style="font-size: 15px; color: var(--primary); font-weight: 600; margin-bottom: 12px;"></div>
+          <div id="speaking-prompt-pinyin"
+            style="font-size: 15px; color: var(--primary); font-weight: 600; margin-bottom: 12px;"></div>
 
           <div id="speaking-sample-audio-box" style="display: none; margin-top: 8px;">
             <button type="button" id="btn-play-speaking-sample" class="btn btn-outline btn-sm">
@@ -504,23 +600,28 @@
         </div>
 
         <!-- Khung Ghi âm MediaRecorder -->
-        <div id="speaking-record-wrapper" style="background: var(--bg-card); border: 2px dashed var(--border-color); border-radius: var(--radius-md); padding: 18px; margin-bottom: 14px;">
+        <div id="speaking-record-wrapper"
+          style="background: var(--bg-card); border: 2px dashed var(--border-color); border-radius: var(--radius-md); padding: 18px; margin-bottom: 14px;">
           <!-- Trạng thái ghi âm & Timer -->
           <div style="text-align: center;">
             <div id="recorder-status-text" style="font-size: 13px; color: var(--text-muted); margin-bottom: 6px;">
               Nhấn nút bên dưới để bắt đầu ghi Bản ghi 1
             </div>
 
-            <div id="recorder-timer" style="font-size: 28px; font-weight: 800; color: var(--text-main); font-family: monospace; margin-bottom: 14px;">
+            <div id="recorder-timer"
+              style="font-size: 28px; font-weight: 800; color: var(--text-main); font-family: monospace; margin-bottom: 14px;">
               00:00 <span style="font-size: 13px; color: var(--text-muted); font-weight: normal;">/ 01:00</span>
             </div>
 
             <!-- Nút điều khiển Ghi âm -->
-            <div style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
-              <button type="button" id="btn-start-record" class="btn btn-primary" style="border-radius: var(--radius-full); padding: 0 20px;">
+            <div
+              style="display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+              <button type="button" id="btn-start-record" class="btn btn-primary"
+                style="border-radius: var(--radius-full); padding: 0 20px;">
                 🎙️ Bắt đầu ghi âm
               </button>
-              <button type="button" id="btn-stop-record" class="btn btn-danger" style="display: none; border-radius: var(--radius-full); padding: 0 20px;">
+              <button type="button" id="btn-stop-record" class="btn btn-danger"
+                style="display: none; border-radius: var(--radius-full); padding: 0 20px;">
                 ⏹️ Dừng ghi âm
               </button>
               <button type="button" id="btn-cancel-record" class="btn btn-outline btn-sm" style="display: none;">
@@ -538,34 +639,42 @@
           </div>
 
           <!-- Danh sách các bản ghi (Takes List) -->
-          <div id="speaking-takes-wrapper" style="margin-top: 16px; border-top: 1px solid var(--border-color); padding-top: 14px;">
+          <div id="speaking-takes-wrapper"
+            style="margin-top: 16px; border-top: 1px solid var(--border-color); padding-top: 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
               <span style="font-weight: 700; font-size: 13px; color: var(--text-main);">
                 📋 Danh sách bản ghi (<span id="takes-count-badge">0/10</span>):
               </span>
-              <button type="button" id="btn-add-take" class="btn btn-outline btn-sm" style="display: none; font-size: 12px; padding: 4px 10px;">
+              <button type="button" id="btn-add-take" class="btn btn-outline btn-sm"
+                style="display: none; font-size: 12px; padding: 4px 10px;">
                 ➕ Thêm bản ghi
               </button>
             </div>
 
             <div id="speaking-takes-list" style="display: flex; flex-direction: column; gap: 8px;">
-              <div id="takes-empty-hint" style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 8px 0; font-style: italic;">
+              <div id="takes-empty-hint"
+                style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 8px 0; font-style: italic;">
                 Chưa có bản ghi nào. Hãy bấm "Bắt đầu ghi âm" ở trên để tạo bản ghi đầu tiên (tối đa 10 bản).
               </div>
             </div>
 
-            <div id="takes-max-notice" style="display: none; font-size: 12px; color: var(--warning); margin-top: 8px; text-align: center; font-weight: 600;">
+            <div id="takes-max-notice"
+              style="display: none; font-size: 12px; color: var(--warning); margin-top: 8px; text-align: center; font-weight: 600;">
               ⚠️ Đã đạt tối đa 10 bản ghi cho một lần nộp.
             </div>
           </div>
         </div>
 
-        <div id="mic-permission-guide" style="display: none; background: var(--warning-bg); border: 1px solid var(--warning-border); border-radius: var(--radius-sm); padding: 12px; font-size: 13px; color: var(--warning); line-height: 1.5; margin-bottom: 14px;">
+        <div id="mic-permission-guide"
+          style="display: none; background: var(--warning-bg); border: 1px solid var(--warning-border); border-radius: var(--radius-sm); padding: 12px; font-size: 13px; color: var(--warning); line-height: 1.5; margin-bottom: 14px;">
           <strong>⚠️ Quyền truy cập Micro bị chặn:</strong>
-          Vui lòng bấm vào biểu tượng chiếc ổ khóa 🔒 (hoặc micro) ở góc trái thanh địa chỉ trình duyệt, chọn <em>"Cho phép (Allow) Microphone"</em>, sau đó thử lại nhé!
+          Vui lòng bấm vào biểu tượng chiếc ổ khóa 🔒 (hoặc micro) ở góc trái thanh địa chỉ trình duyệt, chọn <em>"Cho
+            phép (Allow) Microphone"</em>, sau đó thử lại nhé!
         </div>
 
-        <div id="speaking-prev-submission-info" style="display: none; background: var(--bg-subtle); border-radius: var(--radius-sm); padding: 12px; font-size: 13px; border: 1px solid var(--border-color);"></div>
+        <div id="speaking-prev-submission-info"
+          style="display: none; background: var(--bg-subtle); border-radius: var(--radius-sm); padding: 12px; font-size: 13px; border: 1px solid var(--border-color);">
+        </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close="modal-speaking-assignment">Đóng</button>
@@ -608,8 +717,9 @@
   <script src="js/study-timer.js?v=1.0"></script>
   <script src="js/feedback-popup.js?v=3.0"></script>
   <script src="js/lesson-review-shared.js?v=1.0"></script>
-  <script src="js/custom-assignment-shared.js?v=1.6"></script>
-  <script src="js/student-custom-assignment.js?v=1.6"></script>
+  <script src="js/custom-assignment-shared.js?v=1.7"></script>
+  <script src="js/student-custom-assignment.js?v=1.7"></script>
   <script src="js/lesson.js?v=8.3"></script>
 </body>
+
 </html>

@@ -3775,6 +3775,144 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
   border: 1.5px dashed #34d399;
 }
 
+/* Cấu trúc hàng / nhãn người nói / dấu câu cho Nghe viết */
+.dict-rows-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.dict-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.dict-row-content {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dict-label {
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 36px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.dict-label.is-empty {
+  background: transparent;
+  border-color: transparent;
+}
+
+.dict-label.is-inline {
+  min-width: 28px;
+  height: auto;
+  padding: 1px 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+[data-theme="dark"] .dict-label {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
+[data-theme="dark"] .dict-label.is-empty {
+  background: transparent;
+  border-color: transparent;
+}
+
+.dict-punct {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 1px;
+  color: #475569;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: text;
+}
+
+[data-theme="dark"] .dict-punct {
+  color: #cbd5e1;
+}
+
+.dict-pinyin-flow .dict-punct {
+  min-height: auto;
+  padding: 0 2px 0 0;
+  font-size: 16.5px;
+  line-height: 1.85;
+}
+
+.dict-space {
+  display: inline-block;
+  width: 0.45em;
+  flex: 0 0 auto;
+}
+
+.dict-meta-note {
+  font-size: 12px;
+  color: #475569;
+  font-style: italic;
+}
+
+[data-theme="dark"] .dict-meta-note {
+  color: #cbd5e1;
+}
+
+.dict-prewrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dict-script-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.dict-script-summary-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .dict-row {
+    gap: 6px;
+  }
+  .dict-label {
+    min-width: 28px;
+    height: 30px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  .dict-punct {
+    min-height: 30px;
+    font-size: 15px;
+  }
+}
+
 @media (max-width: 480px) {
   .dict-compare-wrap {
     padding: 10px;

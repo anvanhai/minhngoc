@@ -334,12 +334,15 @@ window.StudentCustomAssignment = (function () {
       const expText = shared.safeStr(chk.explanation, '');
       const ansText = formatExpectedAnswerText(q, chk.answer_payload);
       const isDict = q.question_type === 'dictation';
+      const ansRenderedHtml = (isDict && typeof shared.formatStructuredScriptHtml === 'function')
+        ? shared.formatStructuredScriptHtml(ansText)
+        : `<strong class="dict-prewrap">${shared.escapeHtml(ansText)}</strong>`;
 
       box.innerHTML = `
         <div class="ca-feedback-card ${cls}">
           <div style="font-weight: 800; margin-bottom: 4px;">${shared.escapeHtml(titleTxt)}</div>
           ${isDict ? '<div class="dict-align-slot"></div>' : ''}
-          ${(!chk.is_correct && ansText) ? `<div style="font-size: 13px; margin-top: 6px; margin-bottom: 4px;">Đáp án đúng: <strong>${shared.escapeHtml(ansText)}</strong></div>` : ''}
+          ${(!chk.is_correct && ansText) ? `<div style="font-size: 13px; margin-top: 6px; margin-bottom: 4px;">Đáp án đúng: ${ansRenderedHtml}</div>` : ''}
           ${expText ? `<div style="font-size: 13px; opacity: 0.95;">💡 ${shared.escapeHtml(expText)}</div>` : ''}
         </div>
       `;
@@ -351,6 +354,7 @@ window.StudentCustomAssignment = (function () {
           const qp = q.question_payload || {};
           slot.appendChild(shared.renderDictationComparison({
             alignment: det.alignment,
+            layout: det.layout || null,
             typingMode: det.matched_mode || qp.typing_mode || 'hanzi',
             canReveal: true,
             accuracyPercent: det.accuracy_percent,
@@ -1721,9 +1725,9 @@ window.StudentCustomAssignment = (function () {
 
                   ${resultData.can_reveal_answers ? `
                     <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-color); display: flex; flex-direction: column; gap: 4px;">
-                      ${ans && ans.script_hanzi ? `<div style="font-size: 13.5px; color: var(--success);"><strong>Script chuẩn:</strong> ${shared.escapeHtml(ans.script_hanzi)}</div>` : ''}
-                      ${variants.length > 0 ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Đáp án thay thế:</strong> ${shared.escapeHtml(variants.join(' / '))}</div>` : ''}
-                      ${ans && ans.script_pinyin ? `<div style="font-size: 12.5px; color: var(--text-main);"><strong>Phiên âm:</strong> ${shared.escapeHtml(ans.script_pinyin)}</div>` : ''}
+                      ${ans && ans.script_hanzi ? `<div style="font-size: 13.5px; color: var(--success);"><strong>Script chuẩn:</strong> ${typeof shared.formatStructuredScriptHtml === 'function' ? shared.formatStructuredScriptHtml(ans.script_hanzi) : `<span class="dict-prewrap">${shared.escapeHtml(ans.script_hanzi)}</span>`}</div>` : ''}
+                      ${variants.length > 0 ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Đáp án thay thế:</strong> <span class="dict-prewrap">${shared.escapeHtml(variants.join(' / '))}</span></div>` : ''}
+                      ${ans && ans.script_pinyin ? `<div style="font-size: 12.5px; color: var(--text-main);"><strong>Phiên âm:</strong> <span class="dict-prewrap">${shared.escapeHtml(ans.script_pinyin)}</span></div>` : ''}
                       ${ans && ans.meaning_vi ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Nghĩa:</strong> ${shared.escapeHtml(ans.meaning_vi)}</div>` : ''}
                       ${exp ? `<div style="font-size: 12.5px; color: var(--text-muted);">💡 ${shared.escapeHtml(exp)}</div>` : ''}
                       ${audioPath ? `
@@ -1771,12 +1775,16 @@ window.StudentCustomAssignment = (function () {
         if (!it || it.question_type !== 'dictation') return;
         const det = (it.detail && typeof it.detail === 'object') ? it.detail : {};
         const qp = it.question_payload || {};
+        const rawStudentResp = (it.response_payload && typeof it.response_payload === 'object' && typeof it.response_payload.text === 'string')
+          ? it.response_payload.text
+          : formatStudentItemRespText(it);
         slot.appendChild(shared.renderDictationComparison({
           alignment: det.alignment,
+          layout: canReveal ? (det.layout || null) : null,
           typingMode: det.matched_mode || qp.typing_mode || 'hanzi',
           canReveal,
           accuracyPercent: det.accuracy_percent,
-          fallbackStudentText: formatStudentItemRespText(it)
+          fallbackStudentText: rawStudentResp
         }));
       });
     }

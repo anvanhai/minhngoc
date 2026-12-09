@@ -2509,6 +2509,7 @@ window.AdminCustomAssignment = (function () {
             const resp = (it.response_payload && typeof it.response_payload === 'object') ? it.response_payload : {};
             slot.appendChild(shared.renderDictationComparison({
               alignment: det.alignment,
+              layout: det.layout || null,
               typingMode: det.matched_mode || qp.typing_mode || 'hanzi',
               canReveal: true,
               accuracyPercent: det.accuracy_percent,
@@ -2717,8 +2718,8 @@ window.AdminCustomAssignment = (function () {
             ${statusBadge}
           </div>
           <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(shared.safeStr(it.prompt_text, ''))}</div>
-          <div style="font-size: 13px; margin-bottom: 4px;"><span style="color: var(--text-muted);">Học viên trả lời:</span> <strong>${shared.escapeHtml(studentRespText)}</strong></div>
-          ${expectedText ? `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> ${shared.escapeHtml(expectedText)}</div>` : ''}
+          <div style="font-size: 13px; margin-bottom: 4px;"><span style="color: var(--text-muted);">Học viên trả lời:</span> <strong class="dict-prewrap">${shared.escapeHtml(studentRespText)}</strong></div>
+          ${expectedText ? `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> ${it.question_type === 'dictation' && typeof shared.formatStructuredScriptHtml === 'function' ? shared.formatStructuredScriptHtml(expectedText) : `<span class="dict-prewrap">${shared.escapeHtml(expectedText)}</span>`}</div>` : ''}
           ${dictationExtraHtml}
           ${allowManualEdit ? `
             <div class="ca-manual-grade-row" data-qid="${shared.escapeHtml(it.question_id)}" data-max-pts="${maxPts}">
