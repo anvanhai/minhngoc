@@ -2,12 +2,12 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Quản lý Lớp học — Admin Minh Ngọc HSK</title>
-  <link rel="stylesheet" href="../css/style.css?v=3.0">
+  <link rel="stylesheet" href="../css/style.css?v=8.0">
   <script>
     (function(){
       try {
@@ -139,18 +139,18 @@
     </nav>
 
     <!-- Tiêu đề & Nút Tạo lớp -->
-    <div class="section-header">
-      <div>
+    <div class="section-header cls-page-header">
+      <div class="cls-page-header-text">
         <h1 class="section-title">Danh sách Lớp học</h1>
-        <p style="font-size: 14px; color: var(--text-muted); margin-top: 4px;">
-          Quản lý tiến độ độc lập, danh sách học sinh và phân phối giáo trình cho từng lớp.
+        <p class="cls-page-subtitle">
+          Gom nhóm theo cấp HSK, tìm nhanh và quản lý tiến độ từng lớp.
         </p>
       </div>
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <a id="btn-quick-leaderboard-classes" href="#" class="btn btn-outline" style="display: none;">
-          🏆 Xem Bảng xếp hạng các lớp
+      <div class="cls-page-header-actions">
+        <a id="btn-quick-leaderboard-classes" href="#" class="btn btn-outline cls-header-btn" style="display: none;">
+          🏆 Bảng xếp hạng
         </a>
-        <button type="button" id="btn-open-create-class" class="btn btn-primary">
+        <button type="button" id="btn-open-create-class" class="btn btn-primary cls-header-btn">
           ➕ Tạo Lớp Học Mới
         </button>
       </div>
@@ -159,10 +159,150 @@
     <!-- Alert thông báo -->
     <div id="page-alert" class="alert"></div>
 
-    <!-- Grid danh sách các lớp học -->
-    <div id="classes-container" class="classes-grid">
-      <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: var(--text-muted);">
-        Đang tải danh sách lớp học...
+    <!-- Thanh công cụ dính đầu trang: Tìm kiếm, Bộ lọc, Sắp xếp, Chế độ xem, Chip cấp HSK -->
+    <section id="cls-toolbar" class="cls-toolbar" aria-label="Tìm kiếm và lọc lớp học">
+      <div class="cls-toolbar-top">
+        <div class="cls-search-box">
+          <span class="cls-search-icon" aria-hidden="true">🔍</span>
+          <input
+            type="search"
+            id="cls-search-input"
+            class="cls-search-input"
+            placeholder="Tìm theo tên lớp hoặc giáo trình (vd: kem, HSK3)..."
+            autocomplete="off"
+            aria-label="Tìm kiếm lớp học theo tên lớp hoặc giáo trình"
+          >
+          <button
+            type="button"
+            id="cls-search-clear"
+            class="cls-search-clear"
+            aria-label="Xóa từ khóa tìm kiếm"
+            style="display: none;"
+          >&times;</button>
+        </div>
+
+        <!-- Nút mở bảng lọc trên mobile (<=768px) -->
+        <button
+          type="button"
+          id="cls-btn-mobile-filter"
+          class="btn btn-outline cls-mobile-filter-btn"
+          aria-haspopup="dialog"
+          aria-controls="cls-filter-sheet"
+        >
+          <span>🎛️ Bộ lọc</span>
+          <span id="cls-mobile-filter-badge" class="cls-filter-count-badge" style="display: none;">0</span>
+        </button>
+
+        <!-- Điều khiển lọc / sắp xếp / kiểu hiển thị trên desktop -->
+        <div class="cls-desktop-controls">
+          <select id="cls-status-select" class="cls-select" aria-label="Lọc theo trạng thái lớp">
+            <option value="all">Tất cả trạng thái</option>
+            <option value="ongoing">🟢 Đang học</option>
+            <option value="paused">🟡 Tạm dừng</option>
+            <option value="completed">⚪ Đã kết thúc</option>
+          </select>
+
+          <select id="cls-sort-select" class="cls-select" aria-label="Sắp xếp danh sách lớp">
+            <option value="start_desc">Ngày mở lớp mới nhất</option>
+            <option value="name_asc">Tên lớp A → Z</option>
+            <option value="students_desc">Sĩ số cao → thấp</option>
+            <option value="progress_desc">Tiến độ cao → thấp</option>
+          </select>
+
+          <div class="cls-view-switch" role="group" aria-label="Kiểu hiển thị danh sách lớp">
+            <button type="button" class="cls-view-btn active" data-view="card" aria-pressed="true" title="Hiển thị dạng thẻ">
+              ▦ Thẻ
+            </button>
+            <button type="button" class="cls-view-btn" data-view="list" aria-pressed="false" title="Hiển thị danh sách gọn">
+              ☰ Gọn
+            </button>
+          </div>
+
+          <div class="cls-fold-controls" role="group" aria-label="Mở hoặc thu gọn các nhóm cấp HSK">
+            <button type="button" id="cls-btn-expand-all" class="cls-fold-btn" title="Mở tất cả các nhóm">Mở tất cả</button>
+            <button type="button" id="cls-btn-collapse-all" class="cls-fold-btn" title="Thu gọn tất cả các nhóm">Thu gọn tất cả</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hàng chip lọc theo cấp HSK (cuộn ngang trên mobile) -->
+      <div id="cls-level-chips" class="cls-level-chips" role="tablist" aria-label="Lọc nhanh theo cấp HSK"></div>
+    </section>
+
+    <!-- Dòng tóm tắt kết quả lọc -->
+    <div id="cls-summary-bar" class="cls-summary-bar" style="display: none;"></div>
+
+    <!-- Khu vực hiển thị các nhóm lớp theo cấp HSK -->
+    <div id="classes-container" class="cls-groups-host" aria-live="polite">
+      <div class="cls-skeleton-grid" aria-hidden="true">
+        <div class="cls-skeleton-card"></div>
+        <div class="cls-skeleton-card"></div>
+        <div class="cls-skeleton-card"></div>
+      </div>
+    </div>
+
+    <!-- BẢNG LỌC DẠNG BOTTOM SHEET CHO ĐIỆN THOẠI (<=768px) -->
+    <div id="cls-filter-sheet" class="cls-sheet-overlay" role="dialog" aria-modal="true" aria-labelledby="cls-filter-sheet-title" hidden>
+      <div class="cls-sheet-panel">
+        <div class="cls-sheet-handle" aria-hidden="true"></div>
+        <div class="cls-sheet-header">
+          <h3 id="cls-filter-sheet-title" class="cls-sheet-title">Bộ lọc & Hiển thị</h3>
+          <button type="button" class="cls-sheet-close" id="cls-filter-sheet-close" aria-label="Đóng bộ lọc">&times;</button>
+        </div>
+        <div class="cls-sheet-body">
+          <div class="cls-sheet-field">
+            <label class="cls-sheet-label" for="cls-mobile-status">Trạng thái lớp</label>
+            <select id="cls-mobile-status" class="cls-select cls-select-full">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="ongoing">🟢 Đang học</option>
+              <option value="paused">🟡 Tạm dừng</option>
+              <option value="completed">⚪ Đã kết thúc</option>
+            </select>
+          </div>
+
+          <div class="cls-sheet-field">
+            <label class="cls-sheet-label" for="cls-mobile-sort">Sắp xếp theo</label>
+            <select id="cls-mobile-sort" class="cls-select cls-select-full">
+              <option value="start_desc">Ngày mở lớp mới nhất</option>
+              <option value="name_asc">Tên lớp A → Z</option>
+              <option value="students_desc">Sĩ số cao → thấp</option>
+              <option value="progress_desc">Tiến độ cao → thấp</option>
+            </select>
+          </div>
+
+          <div class="cls-sheet-field">
+            <span class="cls-sheet-label">Kiểu hiển thị</span>
+            <div class="cls-view-switch cls-view-switch-full" role="group" aria-label="Kiểu hiển thị">
+              <button type="button" class="cls-view-btn active" data-view="card" aria-pressed="true">▦ Dạng thẻ</button>
+              <button type="button" class="cls-view-btn" data-view="list" aria-pressed="false">☰ Danh sách gọn</button>
+            </div>
+          </div>
+
+          <div class="cls-sheet-field">
+            <span class="cls-sheet-label">Nhóm cấp HSK</span>
+            <div class="cls-sheet-fold-row">
+              <button type="button" id="cls-mobile-expand-all" class="btn btn-outline cls-sheet-action-half">Mở tất cả</button>
+              <button type="button" id="cls-mobile-collapse-all" class="btn btn-outline cls-sheet-action-half">Thu gọn tất cả</button>
+            </div>
+          </div>
+        </div>
+        <div class="cls-sheet-footer">
+          <button type="button" id="cls-mobile-reset-filters" class="btn btn-outline cls-sheet-footer-btn">Xóa bộ lọc</button>
+          <button type="button" id="cls-mobile-apply-filters" class="btn btn-primary cls-sheet-footer-btn">Áp dụng</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MENU THAO TÁC PHỤ ("⋯") — POPOVER TRÊN DESKTOP / BOTTOM SHEET TRÊN MOBILE -->
+    <div id="cls-action-popover" class="cls-action-popover" role="menu" hidden></div>
+    <div id="cls-action-sheet" class="cls-sheet-overlay" role="dialog" aria-modal="true" aria-labelledby="cls-action-sheet-title" hidden>
+      <div class="cls-sheet-panel">
+        <div class="cls-sheet-handle" aria-hidden="true"></div>
+        <div class="cls-sheet-header">
+          <h3 id="cls-action-sheet-title" class="cls-sheet-title">Thao tác lớp học</h3>
+          <button type="button" class="cls-sheet-close" id="cls-action-sheet-close" aria-label="Đóng menu thao tác">&times;</button>
+        </div>
+        <div id="cls-action-sheet-body" class="cls-action-sheet-list"></div>
       </div>
     </div>
   </main>
@@ -392,7 +532,7 @@
   <script src="../js/config.js?v=4.0"></script>
   <script src="../js/db.js?v=4.0"></script>
   <script src="../js/auth.js?v=4.0"></script>
-  <script src="../js/admin.js?v=6.0"></script>
-  <script src="../js/admin-classes.js?v=6.0"></script>
+  <script src="../js/admin.js?v=8.5"></script>
+  <script src="../js/admin-classes.js?v=7.0"></script>
 </body>
 </html>

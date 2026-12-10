@@ -123,17 +123,17 @@
     overlay.style.cssText = `
       position: fixed;
       top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(0, 0, 0, 0.65);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
+      background: rgba(15, 23, 42, 0.72);
       z-index: 99999;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: 14px;
+      padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
       opacity: 0;
-      transition: opacity 0.25s ease;
+      transition: opacity 0.2s ease;
       box-sizing: border-box;
+      overscroll-behavior: contain;
     `;
 
     const card = document.createElement('div');
@@ -141,12 +141,15 @@
       position: relative;
       width: 100%;
       max-width: 440px;
+      max-height: 90vh;
+      max-height: 90dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       background: var(--bg-card, #ffffff);
-      border-radius: 20px;
-      overflow: hidden;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
-      transform: scale(0.9) translateY(20px);
-      transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+      border-radius: 18px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+      transform: scale(0.95) translateY(12px);
+      transition: transform 0.2s ease;
       box-sizing: border-box;
       border: 1px solid var(--border-color, #e2e8f0);
     `;
@@ -176,28 +179,28 @@
 
     card.innerHTML = `
       <!-- Khung ảnh lớn phía trên -->
-      <div style="position: relative; width: 100%; height: 210px; background: var(--bg-subtle, #f1f5f9); overflow: hidden;">
-        <img src="${imageUrl}" alt="Feedback" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='https://images.unsplash.com/photo-1546410531-bb4caa6b424d?w=600'">
-        <button type="button" id="fb-popup-btn-close" aria-label="Đóng" style="position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; background: rgba(0,0,0,0.5); color: #ffffff; border: none; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px); transition: background 0.2s;">
+      <div style="position: relative; width: 100%; height: 190px; background: var(--bg-subtle, #f1f5f9); overflow: hidden;">
+        <img src="${imageUrl}" alt="Feedback" width="600" height="190" style="width: 100%; height: 100%; object-fit: cover; display: block;" onerror="this.src='https://images.unsplash.com/photo-1546410531-bb4caa6b424d?w=600'">
+        <button type="button" id="fb-popup-btn-close" aria-label="Đóng" style="position: absolute; top: 10px; right: 10px; width: 44px; height: 44px; border-radius: 50%; background: rgba(15,23,42,0.72); color: #ffffff; border: 1px solid rgba(255,255,255,0.25); font-size: 20px; cursor: pointer; display: flex; align-items: center; justify-content: center; touch-action: manipulation;">
           ✕
         </button>
       </div>
 
       <!-- Nội dung chữ & Nút thao tác -->
-      <div style="padding: 24px; text-align: center;">
+      <div style="padding: 20px 18px; text-align: center;">
         ${scorePillHtml}
 
-        <h3 style="font-size: 20px; font-weight: 800; color: var(--text-main, #0f172a); margin: 0 0 10px 0; line-height: 1.3;">
+        <h3 style="font-size: 19px; font-weight: 800; color: var(--text-main, #0f172a); margin: 0 0 10px 0; line-height: 1.35;">
           ${title}
         </h3>
 
-        <p style="font-size: 14px; line-height: 1.6; color: var(--text-muted, #64748b); margin: 0 0 24px 0;">
+        <p style="font-size: 15px; line-height: 1.55; color: var(--text-muted, #64748b); margin: 0 0 20px 0;">
           ${message}
         </p>
 
-        <div style="display: flex; gap: 10px; justify-content: center;">
+        <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
           ${retryBtnHtml}
-          <button type="button" id="fb-popup-btn-continue" class="btn btn-primary" style="flex: 1.4; border-radius: 12px; height: 44px; font-weight: 700; font-size: 15px;">
+          <button type="button" id="fb-popup-btn-continue" class="btn btn-primary" style="flex: 1.4; min-width: 140px; border-radius: 12px; min-height: 44px; font-weight: 700; font-size: 15px;">
             ${btnText}
           </button>
         </div>
@@ -213,12 +216,28 @@
       card.style.transform = 'scale(1) translateY(0)';
     });
 
+    const onEsc = (e) => {
+      if (e.key === 'Escape') {
+        closePopup();
+        if (typeof onContinue === 'function') onContinue();
+      }
+    };
+    document.addEventListener('keydown', onEsc);
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) {
+        closePopup();
+        if (typeof onContinue === 'function') onContinue();
+      }
+    });
+
     function closePopup() {
+      document.removeEventListener('keydown', onEsc);
       overlay.style.opacity = '0';
-      card.style.transform = 'scale(0.9) translateY(20px)';
+      card.style.transform = 'scale(0.95) translateY(12px)';
       setTimeout(() => {
         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-      }, 250);
+      }, 210);
     }
 
     const btnClose = card.querySelector('#fb-popup-btn-close');

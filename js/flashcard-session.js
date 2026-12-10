@@ -103,7 +103,7 @@ window.FlashcardSession = (function () {
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'btn btn-secondary btn-sm';
-        retryBtn.style.cssText = 'margin-left: 10px; height: 30px; padding: 0 12px; font-size: 12px;';
+        retryBtn.style.cssText = 'margin-left: 10px; min-height: 44px; padding: 0 14px; font-size: 13px;';
         retryBtn.textContent = '🔄 Thử lại';
         retryBtn.addEventListener('click', () => {
           hideAlert();
@@ -530,7 +530,32 @@ window.FlashcardSession = (function () {
       el.addEventListener(evt, handler);
     }
 
-    const onCardClick = () => flipCard();
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let suppressNextClick = false;
+
+    const onCardTouchStart = (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    };
+
+    const onCardTouchEnd = (e) => {
+      if (!isFlipped || isSubmitting || !e.changedTouches || e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      // Chỉ nhận vuốt ngang rõ rệt để tuyệt đối không cản cuộn dọc
+      if (Math.abs(dx) >= 64 && Math.abs(dx) > Math.abs(dy) * 2.2) {
+        suppressNextClick = true;
+        setTimeout(() => { suppressNextClick = false; }, 260);
+        submitRating(dx > 0 ? 3 : 1);
+      }
+    };
+
+    const onCardClick = () => {
+      if (suppressNextClick) return;
+      flipCard();
+    };
     const onFlipClick = (e) => { e.stopPropagation(); flipCard(); };
     const onSpeakClick = (e) => {
       e.stopPropagation();
@@ -548,6 +573,10 @@ window.FlashcardSession = (function () {
     };
 
     bindOnce(flashcardCard, 'click', onCardClick);
+    if (flashcardCard) {
+      flashcardCard.addEventListener('touchstart', onCardTouchStart, { passive: true });
+      flashcardCard.addEventListener('touchend', onCardTouchEnd, { passive: true });
+    }
     bindOnce(btnFlipCard, 'click', onFlipClick);
     bindOnce(btnFcSpeak, 'click', onSpeakClick);
     bindOnce(fcSrsActions, 'click', onSrsClick);
@@ -563,6 +592,8 @@ window.FlashcardSession = (function () {
         if (flashcardCard) {
           flashcardCard.classList.remove('no-transition', 'is-resetting-front');
           flashcardCard.removeEventListener('click', onCardClick);
+          flashcardCard.removeEventListener('touchstart', onCardTouchStart);
+          flashcardCard.removeEventListener('touchend', onCardTouchEnd);
         }
         if (btnFlipCard) btnFlipCard.removeEventListener('click', onFlipClick);
         if (btnFcSpeak) btnFcSpeak.removeEventListener('click', onSpeakClick);

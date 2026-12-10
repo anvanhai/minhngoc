@@ -1581,16 +1581,19 @@ document.addEventListener('DOMContentLoaded', async function () {
         speakingModalAlert.className = 'alert';
         speakingModalAlert.textContent = '';
 
-        let mimeType = 'audio/webm;codecs=opus';
-        if (!MediaRecorder.isTypeSupported(mimeType)) {
-          mimeType = 'audio/webm';
-          if (!MediaRecorder.isTypeSupported(mimeType)) {
-            mimeType = 'audio/mp4';
-            if (!MediaRecorder.isTypeSupported(mimeType)) {
-              mimeType = '';
-            }
-          }
+        const preferredMimes = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+        let mimeType = '';
+        if (typeof MediaRecorder.isTypeSupported === 'function') {
+          mimeType = preferredMimes.find(m => MediaRecorder.isTypeSupported(m)) || '';
         }
+
+        let activeWakeLock = null;
+        try {
+          if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+            activeWakeLock = await navigator.wakeLock.request('screen');
+          }
+        } catch (_) {}
+        document.body.dataset.recordingActive = 'true';
 
         mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
         audioChunks = [];
@@ -1600,12 +1603,17 @@ document.addEventListener('DOMContentLoaded', async function () {
         };
 
         mediaRecorder.onstop = () => {
+          delete document.body.dataset.recordingActive;
+          if (activeWakeLock) {
+            try { void activeWakeLock.release(); } catch (_) {}
+            activeWakeLock = null;
+          }
           if (activeStream) {
             activeStream.getTracks().forEach(t => t.stop());
             activeStream = null;
           }
 
-          const mime = mediaRecorder.mimeType || 'audio/webm';
+          const mime = mediaRecorder.mimeType || mimeType || 'audio/webm';
           const blob = new Blob(audioChunks, { type: mime });
 
           if (blob.size > 5 * 1024 * 1024) {

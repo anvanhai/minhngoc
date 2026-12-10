@@ -107,32 +107,41 @@ document.addEventListener('DOMContentLoaded', async function () {
       renderMyPosition(leaderboardData);
 
       // Render bảng danh sách lớp
+      const esc = (s) => String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
       leaderboardTableBody.innerHTML = leaderboardData.map((st, idx) => {
         const isMe = (st.student_id === authData.user.id);
         const rowStyle = isMe ? 'background: var(--primary-light); font-weight: 700;' : '';
+        const safeName = esc(st.display_name || 'Học viên');
+        const safeUser = esc(st.username || '');
+        const initial = esc(st.display_name ? st.display_name.charAt(0).toUpperCase() : '学');
 
-        let rankBadge = `<span style="font-weight: 800; color: var(--text-muted);">#${st.rank}</span>`;
+        let rankBadge = `<span style="font-weight: 800; color: var(--text-muted);">#${Number(st.rank || idx + 1)}</span>`;
         if (Number(st.rank) === 1) rankBadge = '<span style="font-size: 18px;">🥇</span>';
         else if (Number(st.rank) === 2) rankBadge = '<span style="font-size: 18px;">🥈</span>';
         else if (Number(st.rank) === 3) rankBadge = '<span style="font-size: 18px;">🥉</span>';
 
         return `
-          <tr style="${rowStyle} cursor: pointer;" class="lb-row" data-idx="${idx}">
+          <tr style="${rowStyle} cursor: pointer;" class="lb-row${isMe ? ' is-me' : ''}" data-idx="${idx}">
             <td style="text-align: center;">${rankBadge}</td>
             <td>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="width: 30px; height: 30px; border-radius: var(--radius-full); background: var(--primary-light); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800;">
-                  ${st.display_name ? st.display_name.charAt(0).toUpperCase() : '学'}
+              <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                <span style="width: 32px; height: 32px; flex-shrink: 0; border-radius: var(--radius-full); background: var(--primary-light); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800;">
+                  ${initial}
                 </span>
-                <div>
-                  <span style="color: ${isMe ? 'var(--primary)' : 'var(--text-main)'};">
-                    ${st.display_name} ${isMe ? '<strong>(Bạn)</strong>' : ''}
+                <div style="min-width: 0;">
+                  <span style="color: ${isMe ? 'var(--primary)' : 'var(--text-main)'}; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                    ${safeName} ${isMe ? '<strong>(Bạn)</strong>' : ''}
                   </span>
-                  <div style="font-size: 11px; color: var(--text-muted);">@${st.username}</div>
+                  <div style="font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@${safeUser}</div>
                 </div>
               </div>
             </td>
-            <td><strong style="color: #ca8a04;">${(st.period_xp || 0).toLocaleString()} XP</strong></td>
+            <td><strong style="color: #ca8a04; white-space: nowrap;">${(st.period_xp || 0).toLocaleString()} XP</strong></td>
             <td>${st.words_learned || 0} từ</td>
             <td>🔥 ${st.current_streak || 0} ngày</td>
           </tr>

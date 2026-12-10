@@ -510,6 +510,14 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     async function loadDashboardAssignments() {
       try {
+        if (latestDashboardAssignments.length === 0 && assignmentsContainer) {
+          assignmentsContainer.innerHTML = `
+            <div class="stu-mob-skeleton-list" aria-label="Đang tải danh sách bài tập">
+              <div class="stu-mob-skeleton-row"></div>
+              <div class="stu-mob-skeleton-row"></div>
+            </div>
+          `;
+        }
         const assignments = await window.Student.getClassAssignments(activeClass.id);
         latestDashboardAssignments = Array.isArray(assignments) ? assignments : [];
 
@@ -619,27 +627,27 @@ document.addEventListener('DOMContentLoaded', async function () {
           );
 
           return `
-            <div class="assignment-card-item" data-id="${a.id}" data-type="${type}" style="background: var(--bg-card); border: 1.5px solid var(--border-color); border-radius: var(--radius-sm); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s;">
-              <div style="flex: 1; min-width: 260px;">
+            <div class="assignment-card-item stu-mob-assign-card" data-id="${a.id}" data-type="${type}" style="background: var(--bg-card); border: 1.5px solid var(--border-color); border-radius: var(--radius-sm); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s;">
+              <div class="stu-mob-assign-main" style="flex: 1 1 220px; min-width: 0;">
                 <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap;">
                   ${typeBadge}
                   <span class="badge-notif-new" data-notif-new-for="${esc(a.id)}" style="${isUnreadNotif ? 'display: inline-flex;' : 'display: none;'}">Mới</span>
-                  <span style="font-weight: 700; font-size: 15px; color: var(--text-main);">${esc(a.title)}</span>
+                  <span style="font-weight: 700; font-size: 15px; color: var(--text-main); overflow-wrap: anywhere;">${esc(a.title)}</span>
                 </div>
-                <div style="font-size: 13px; color: var(--text-muted); display: flex; gap: 12px; flex-wrap: wrap;">
+                <div style="font-size: 13px; color: var(--text-muted); display: flex; gap: 10px; flex-wrap: wrap;">
                   <span>⏰ Hạn chót: <strong>${dueFormatted}</strong></span>
                   <span>⚡ Thưởng: <strong style="color: #ca8a04;">+${a.reward_xp || 30} XP</strong></span>
                   ${type === 'custom' ? `<span>❓ ${a.total_questions || 0} câu (${a.total_points || 0}đ)</span>` : ''}
                   ${a.lesson ? `<span>📖 Bài ${a.lesson.order_index}: ${esc(a.lesson.title_zh)}</span>` : ''}
                 </div>
                 ${(sub && ((sub.teacher_comment && String(sub.teacher_comment).trim()) || (sub.teacher_audio_url && String(sub.teacher_audio_url).trim()))) ? `
-                  <div style="font-size: 12px; color: var(--primary); margin-top: 6px; background: var(--bg-subtle); padding: 4px 10px; border-radius: 4px; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <div style="font-size: 12.5px; color: var(--primary); margin-top: 6px; background: var(--bg-subtle); padding: 5px 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%;">
                     ${(sub.teacher_comment && String(sub.teacher_comment).trim()) ? `<span>💬 Nhận xét của cô giáo: "${esc(String(sub.teacher_comment).trim())}"</span>` : ''}
                     ${(sub.teacher_audio_url && String(sub.teacher_audio_url).trim()) ? `<span>🎙️ Có nhận xét bằng giọng nói</span>` : ''}
                   </div>
                 ` : ''}
               </div>
-              <div style="display: flex; align-items: center; gap: 10px;">
+              <div class="stu-mob-assign-actions" style="display: flex; align-items: center; gap: 10px;">
                 ${statusBadge}
                 ${actionBtn}
               </div>
@@ -1448,17 +1456,20 @@ document.addEventListener('DOMContentLoaded', async function () {
           speakingModalAlert.className = 'alert';
           speakingModalAlert.textContent = '';
 
-          // Tự động nhận diện định dạng nén tương thích cao nhất
-          let mimeType = 'audio/webm;codecs=opus';
-          if (!MediaRecorder.isTypeSupported(mimeType)) {
-            mimeType = 'audio/webm';
-            if (!MediaRecorder.isTypeSupported(mimeType)) {
-              mimeType = 'audio/mp4';
-              if (!MediaRecorder.isTypeSupported(mimeType)) {
-                mimeType = '';
-              }
-            }
+          // Chọn định dạng nén tương thích cao nhất (ưu tiên audio/mp4 cho iOS Safari)
+          const preferredMimes = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+          let mimeType = '';
+          if (typeof MediaRecorder.isTypeSupported === 'function') {
+            mimeType = preferredMimes.find(m => MediaRecorder.isTypeSupported(m)) || '';
           }
+
+          let activeWakeLock = null;
+          try {
+            if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+              activeWakeLock = await navigator.wakeLock.request('screen');
+            }
+          } catch (_) {}
+          document.body.dataset.recordingActive = 'true';
 
           mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
           audioChunks = [];
@@ -1468,12 +1479,17 @@ document.addEventListener('DOMContentLoaded', async function () {
           };
 
           mediaRecorder.onstop = () => {
+            delete document.body.dataset.recordingActive;
+            if (activeWakeLock) {
+              try { void activeWakeLock.release(); } catch (_) {}
+              activeWakeLock = null;
+            }
             if (activeStream) {
               activeStream.getTracks().forEach(t => t.stop());
               activeStream = null;
             }
 
-            const mime = mediaRecorder.mimeType || 'audio/webm';
+            const mime = mediaRecorder.mimeType || mimeType || 'audio/webm';
             const blob = new Blob(audioChunks, { type: mime });
 
             // Kiểm tra dung lượng tối đa 5MB

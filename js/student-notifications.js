@@ -252,6 +252,16 @@ window.StudentNotifications = (function () {
     if (btnLaterX) {
       btnLaterX.onclick = () => void dismissPopupLater(items);
     }
+    overlay.onclick = (e) => {
+      if (e.target === overlay) void dismissPopupLater(items);
+    };
+    const onNotifEsc = (e) => {
+      if (e.key === 'Escape' && isPopupOpen) {
+        document.removeEventListener('keydown', onNotifEsc);
+        void dismissPopupLater(items);
+      }
+    };
+    document.addEventListener('keydown', onNotifEsc);
 
     queuedResponse = null;
     isPopupOpen = true;
