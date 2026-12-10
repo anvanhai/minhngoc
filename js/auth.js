@@ -23,6 +23,18 @@ window.Auth = (function () {
   }
 
   /**
+   * Đồng bộ mật khẩu vào bảng nội bộ chỉ xem trên Supabase Dashboard (không chặn luồng đăng nhập nếu chưa chạy migration 45)
+   */
+  async function syncOwnPasswordSafe(db, password) {
+    if (!db || !password) return;
+    try {
+      await db.rpc('sync_own_account_password', { p_password: String(password) });
+    } catch (_) {
+      // Bỏ qua im lặng nếu chưa chạy migration 45
+    }
+  }
+
+  /**
    * Đăng ký tài khoản học sinh mới
    * @param {Object} param0 - { username, displayName, password, phone }
    */
@@ -53,6 +65,10 @@ window.Auth = (function () {
       throw error;
     }
 
+    if (data && data.session) {
+      await syncOwnPasswordSafe(db, password);
+    }
+
     return data;
   }
 
@@ -78,6 +94,9 @@ window.Auth = (function () {
       }
       throw error;
     }
+
+    // Đồng bộ mật khẩu vào bảng nội bộ trên Supabase Dashboard
+    await syncOwnPasswordSafe(db, password);
 
     // Lấy profile chi tiết
     const profile = await getProfile(data.user.id);

@@ -1747,6 +1747,8 @@ document.addEventListener('DOMContentLoaded', async function () {
         await openSpeakingModal(assign);
       } else if (type === 'listening') {
         openListeningModal(assign);
+      } else if (type === 'vocabulary' && assign.lesson_id && activeClass && activeClass.id) {
+        window.location.href = `lesson.html?id=${encodeURIComponent(assign.lesson_id)}&class_id=${encodeURIComponent(activeClass.id)}`;
       } else {
         openAssignmentDetailModal(assign);
       }

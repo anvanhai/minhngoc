@@ -7,14 +7,24 @@
 window.StudentNotifications = (function () {
   const POLL_INTERVAL_MS = 60000;
   const MODAL_ID = 'modal-student-notifications';
+  const PENDING_MODAL_ID = 'modal-pending-assignments-reminder';
+  const PENDING_SESSION_KEY_PREFIX = 'minhngoc_pending_assign_reminded_v1:';
+  const NEAR_DUE_MS = 48 * 60 * 60 * 1000; // 48 giờ = gần hết hạn
+  const URGENT_DUE_MS = 24 * 60 * 60 * 1000; // 24 giờ = gấp
+  const RECHECK_AWAY_MS = 30 * 60 * 1000; // Rời tab >= 30 phút quay lại -> nhắc lại nếu vẫn còn bài chưa làm
   const MAX_POPUP_ITEMS = 5;
 
   let initialized = false;
   let isStudentSession = false;
+  let currentUserId = null;
   let pollTimerId = null;
   let isChecking = false;
+  let isCheckingPending = false;
   let isPopupOpen = false;
+  let isPendingPopupOpen = false;
   let queuedResponse = null;
+  let queuedPendingList = null;
+  let lastHiddenAt = 0;
   let unreadAssignmentIds = new Set();
   let modalObserver = null;
   const customCallbacks = {
@@ -269,16 +279,24 @@ window.StudentNotifications = (function () {
   }
 
   function flushQueuedIfReady() {
-    if (!queuedResponse || isPopupOpen || isStudentBusyInModal()) return;
-    const nextResp = queuedResponse;
-    queuedResponse = null;
-    renderAndShowPopup(nextResp);
+    if (isPopupOpen || isPendingPopupOpen || isStudentBusyInModal()) return;
+    if (queuedResponse) {
+      const nextResp = queuedResponse;
+      queuedResponse = null;
+      renderAndShowPopup(nextResp);
+      return;
+    }
+    if (queuedPendingList && queuedPendingList.length > 0) {
+      const nextPending = queuedPendingList;
+      queuedPendingList = null;
+      renderAndShowPendingPopup(nextPending);
+    }
   }
 
   function attachModalBusyObserver() {
     if (modalObserver || !document.body) return;
     modalObserver = new MutationObserver(() => {
-      if (queuedResponse && !isPopupOpen && !isStudentBusyInModal()) {
+      if ((queuedResponse || (queuedPendingList && queuedPendingList.length > 0)) && !isPopupOpen && !isPendingPopupOpen && !isStudentBusyInModal()) {
         setTimeout(flushQueuedIfReady, 180);
       }
     });
@@ -287,6 +305,260 @@ window.StudentNotifications = (function () {
       attributeFilter: ['class', 'data-recording-active'],
       subtree: true
     });
+  }
+
+  // ===========================================================================
+  // NHẮC NHỞ BÀI TẬP CHƯA LÀM / GẦN HẾT HẠN MỖI KHI VÀO LẠI WEB
+  // ===========================================================================
+  function getPendingSessionKey() {
+    return `${PENDING_SESSION_KEY_PREFIX}${currentUserId || 'guest'}`;
+  }
+
+  function hasShownPendingInSession() {
+    try {
+      return sessionStorage.getItem(getPendingSessionKey()) === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function markPendingShownInSession() {
+    try {
+      sessionStorage.setItem(getPendingSessionKey(), '1');
+    } catch (_) {}
+  }
+
+  function inferAssignmentType(a) {
+    if (a && a.assignment_type && a.assignment_type !== 'vocabulary') return a.assignment_type;
+    const titleLower = String((a && a.title) || '').toLowerCase();
+    if (a && (a.speaking_prompt || titleLower.includes('ghi âm') || titleLower.includes('nói') || titleLower.includes('phát âm') || titleLower.includes('speaking'))) return 'speaking';
+    if (a && (a.listening_audio_url || titleLower.includes('nghe') || titleLower.includes('listening'))) return 'listening';
+    if (titleLower.includes('quiz') || titleLower.includes('trắc nghiệm')) return 'quiz';
+    return (a && a.assignment_type) || 'vocabulary';
+  }
+
+  function getAssignmentTypeLabel(type) {
+    if (type === 'speaking') return '🎙️ Nói / Ghi âm';
+    if (type === 'custom') return '🧩 Bài tập tự soạn';
+    if (type === 'listening') return '🎧 Nghe hiểu';
+    if (type === 'quiz') return '📝 Quiz';
+    return '📖 Bài tập từ vựng';
+  }
+
+  function formatCountdownLabel(dueDateStr, remainMs) {
+    if (!dueDateStr || !Number.isFinite(remainMs)) {
+      return { text: 'Chưa làm', cls: 'is-normal' };
+    }
+    if (remainMs <= 60 * 60 * 1000) {
+      const mins = Math.max(1, Math.ceil(remainMs / (60 * 1000)));
+      return { text: `⚠️ Sắp hết hạn · Còn ${mins} phút`, cls: 'is-urgent' };
+    }
+    if (remainMs <= URGENT_DUE_MS) {
+      const hrs = Math.max(1, Math.round(remainMs / (60 * 60 * 1000)));
+      return { text: `⚠️ Sắp hết hạn · Còn ${hrs} giờ`, cls: 'is-urgent' };
+    }
+    if (remainMs <= NEAR_DUE_MS) {
+      const hrs = Math.round(remainMs / (60 * 60 * 1000));
+      return { text: `⏰ Gần hết hạn · Còn ${hrs} giờ`, cls: 'is-soon' };
+    }
+    return { text: `📅 Hạn: ${formatRelativeTime(dueDateStr)}`, cls: 'is-normal' };
+  }
+
+  function ensurePendingModalElement() {
+    let overlay = document.getElementById(PENDING_MODAL_ID);
+    if (overlay) return overlay;
+
+    overlay = document.createElement('div');
+    overlay.id = PENDING_MODAL_ID;
+    overlay.className = 'modal-overlay notif-popup-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'pending-assign-popup-title');
+    overlay.innerHTML = `
+      <div class="modal-card notif-popup-card">
+        <div class="notif-popup-header">
+          <div class="notif-popup-heading-wrap">
+            <div class="notif-popup-title" id="pending-assign-popup-title">📝 Bạn có bài tập chưa làm!</div>
+            <div class="notif-popup-subtitle" id="pending-assign-popup-sub">Hoàn thành trước hạn chót để nhận trọn điểm thưởng XP nhé.</div>
+          </div>
+          <button type="button" class="notif-popup-close-btn" id="btn-pending-assign-close-x" aria-label="Đóng nhắc nhở">&times;</button>
+        </div>
+        <div class="notif-popup-body" id="pending-assign-popup-body"></div>
+        <div class="notif-popup-footer">
+          <button type="button" class="btn btn-outline notif-popup-btn-later" id="btn-pending-assign-later">Để sau</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    return overlay;
+  }
+
+  function closePendingPopup() {
+    const overlay = document.getElementById(PENDING_MODAL_ID);
+    if (overlay) overlay.classList.remove('active');
+    isPendingPopupOpen = false;
+    markPendingShownInSession();
+  }
+
+  async function openPendingAssignment(assign) {
+    if (!assign) return;
+    closePendingPopup();
+
+    const effType = assign._effType || inferAssignmentType(assign);
+    const navItem = {
+      id: null,
+      assignment_id: assign.id,
+      type: effType === 'custom' ? 'custom_graded' : (effType === 'speaking' ? 'recording_graded' : effType),
+      attempt_id: null
+    };
+
+    if (customCallbacks.openTargetHandler) {
+      await customCallbacks.openTargetHandler(navItem);
+      return;
+    }
+
+    const params = new URLSearchParams();
+    params.set('open_assign', assign.id);
+    params.set('open_notif_type', navItem.type);
+    window.location.href = `dashboard.html?${params.toString()}`;
+  }
+
+  function renderAndShowPendingPopup(pendingList) {
+    if (!Array.isArray(pendingList) || pendingList.length === 0) return;
+    if (isPopupOpen || isPendingPopupOpen || isStudentBusyInModal()) {
+      queuedPendingList = pendingList;
+      return;
+    }
+
+    const overlay = ensurePendingModalElement();
+    const titleEl = document.getElementById('pending-assign-popup-title');
+    const subEl = document.getElementById('pending-assign-popup-sub');
+    const bodyEl = document.getElementById('pending-assign-popup-body');
+    const btnLater = document.getElementById('btn-pending-assign-later');
+    const btnCloseX = document.getElementById('btn-pending-assign-close-x');
+    if (!bodyEl) return;
+
+    const nearDueCount = pendingList.filter(x => x._isNearDue).length;
+    const shown = pendingList.slice(0, MAX_POPUP_ITEMS);
+    const extraCount = Math.max(0, pendingList.length - shown.length);
+
+    if (titleEl) {
+      if (nearDueCount > 0) {
+        titleEl.textContent = nearDueCount === pendingList.length
+          ? `⏰ Bạn có ${nearDueCount} bài tập sắp hết hạn!`
+          : `⏰ Bạn có ${pendingList.length} bài tập chưa làm (${nearDueCount} sắp hết hạn)!`;
+      } else {
+        titleEl.textContent = `📝 Bạn có ${pendingList.length} bài tập chưa làm!`;
+      }
+    }
+    if (subEl) {
+      subEl.textContent = nearDueCount > 0
+        ? 'Hãy ưu tiên làm các bài gần hết hạn trước để không bị quá hạn nhé.'
+        : 'Bấm "Làm ngay" để mở thẳng bài tập của lớp.';
+    }
+
+    bodyEl.innerHTML = shown.map(a => {
+      const dueBadge = formatCountdownLabel(a.due_date, a._remainMs);
+      const typeLabel = getAssignmentTypeLabel(a._effType);
+      const xpVal = Number(a.reward_xp || 30);
+      return `
+        <div class="notif-popup-item">
+          <div class="notif-popup-item-top">
+            <span class="notif-popup-item-kind">${escapeHtml(typeLabel)}</span>
+            <span class="notif-due-pill ${escapeHtml(dueBadge.cls)}">${escapeHtml(dueBadge.text)}</span>
+          </div>
+          <div class="notif-popup-item-title">${escapeHtml(a.title || 'Bài tập chưa đặt tên')}</div>
+          <div class="notif-popup-item-meta">
+            <span>⚡ Thưởng: <strong>+${xpVal} XP</strong></span>
+            ${a.lesson && a.lesson.order_index ? `<span>📖 Bài ${Number(a.lesson.order_index)}</span>` : ''}
+          </div>
+          <div class="notif-popup-item-actions">
+            <button type="button" class="btn btn-primary notif-popup-btn-view" data-pending-assign-id="${escapeHtml(a.id)}">
+              Làm ngay
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('') + (extraCount > 0 ? `<div class="notif-popup-more-note">và ${extraCount} bài tập chưa làm khác</div>` : '');
+
+    bodyEl.querySelectorAll('[data-pending-assign-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const aid = btn.getAttribute('data-pending-assign-id');
+        const matched = shown.find(x => String(x.id) === String(aid));
+        if (matched) void openPendingAssignment(matched);
+      });
+    });
+
+    if (btnLater) btnLater.onclick = () => closePendingPopup();
+    if (btnCloseX) btnCloseX.onclick = () => closePendingPopup();
+    overlay.onclick = (e) => {
+      if (e.target === overlay) closePendingPopup();
+    };
+    const onPendingEsc = (e) => {
+      if (e.key === 'Escape' && isPendingPopupOpen) {
+        document.removeEventListener('keydown', onPendingEsc);
+        closePendingPopup();
+      }
+    };
+    document.addEventListener('keydown', onPendingEsc);
+
+    queuedPendingList = null;
+    isPendingPopupOpen = true;
+    markPendingShownInSession();
+    overlay.classList.add('active');
+  }
+
+  async function checkPendingAssignmentsReminder({ force = false } = {}) {
+    if (!isStudentSession || isCheckingPending) return [];
+    if (!force && hasShownPendingInSession()) return [];
+    if (!window.Student || typeof window.Student.getActiveClass !== 'function' || typeof window.Student.getClassAssignments !== 'function') {
+      return [];
+    }
+
+    isCheckingPending = true;
+    try {
+      const activeClass = await window.Student.getActiveClass();
+      if (!activeClass || !activeClass.id) return [];
+
+      const assignments = await window.Student.getClassAssignments(activeClass.id);
+      const nowMs = Date.now();
+      const doneStatuses = new Set(['submitted', 'completed', 'graded', 'late']);
+
+      const pending = (Array.isArray(assignments) ? assignments : [])
+        .filter(a => {
+          if (!a || a.is_published === false) return false;
+          if (doneStatuses.has(a.userStatus)) return false;
+          if (a.isPastDue) return false;
+          const dueMs = a.due_date ? Date.parse(a.due_date) : NaN;
+          if (Number.isFinite(dueMs) && dueMs <= nowMs) return false;
+          return true;
+        })
+        .map(a => {
+          const dueMs = a.due_date ? Date.parse(a.due_date) : NaN;
+          const remainMs = Number.isFinite(dueMs) ? (dueMs - nowMs) : Infinity;
+          return {
+            ...a,
+            _effType: inferAssignmentType(a),
+            _remainMs: remainMs,
+            _isNearDue: remainMs <= NEAR_DUE_MS
+          };
+        })
+        .sort((a, b) => a._remainMs - b._remainMs);
+
+      if (pending.length === 0) {
+        // Học viên đã hoàn thành hết bài tập hiện tại -> không hiện thông báo
+        markPendingShownInSession();
+        return [];
+      }
+
+      renderAndShowPendingPopup(pending);
+      return pending;
+    } catch (err) {
+      console.warn('Chưa kiểm tra được nhắc nhở bài tập chưa làm:', err);
+      return [];
+    } finally {
+      isCheckingPending = false;
+    }
   }
 
   async function checkNow({ showPopup = true } = {}) {
@@ -354,9 +626,11 @@ window.StudentNotifications = (function () {
       }
 
       isStudentSession = true;
+      currentUserId = current.user.id;
       attachModalBusyObserver();
 
       await checkNow({ showPopup: true });
+      void checkPendingAssignmentsReminder({ force: false });
 
       if (pollTimerId) clearInterval(pollTimerId);
       pollTimerId = setInterval(() => {
@@ -366,8 +640,13 @@ window.StudentNotifications = (function () {
       }, POLL_INTERVAL_MS);
 
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
+        if (document.visibilityState === 'hidden') {
+          lastHiddenAt = Date.now();
+        } else if (document.visibilityState === 'visible') {
           void checkNow({ showPopup: true });
+          if (lastHiddenAt > 0 && (Date.now() - lastHiddenAt) >= RECHECK_AWAY_MS) {
+            void checkPendingAssignmentsReminder({ force: true });
+          }
         }
       });
 
@@ -388,6 +667,7 @@ window.StudentNotifications = (function () {
   return {
     init,
     checkNow,
+    checkPendingAssignmentsReminder,
     markAssignmentRead,
     getUnreadAssignmentIds,
     isAssignmentUnread,
