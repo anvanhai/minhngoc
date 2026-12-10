@@ -38,7 +38,10 @@ window.StudentMobileNav = (function () {
     if (!nameTarget) return;
     const srcName = document.querySelector('.navbar .user-display-name');
     const txt = srcName ? (srcName.textContent || '').trim() : '';
-    nameTarget.textContent = txt && txt !== 'Đang tải...' ? txt : 'Học viên Minh Ngọc HSK';
+    const nextName = (txt && txt !== 'Đang tải...') ? txt : 'Học viên Minh Ngọc HSK';
+    if (nameTarget.textContent !== nextName) {
+      nameTarget.textContent = nextName;
+    }
   }
 
   function syncDueBadgeFromHeader() {
@@ -47,8 +50,14 @@ window.StudentMobileNav = (function () {
     const srcBadge = document.querySelector('.nav-menu .nav-due-badge');
     if (!srcBadge) return;
     const n = parseInt((srcBadge.textContent || '0').trim(), 10) || 0;
-    mobBadge.textContent = n > 99 ? '99+' : String(n);
-    mobBadge.classList.toggle('is-visible', n > 0 || srcBadge.classList.contains('is-visible'));
+    const nextText = n > 99 ? '99+' : String(n);
+    const shouldShow = n > 0 || srcBadge.classList.contains('is-visible');
+    if (mobBadge.textContent !== nextText) {
+      mobBadge.textContent = nextText;
+    }
+    if (mobBadge.classList.contains('is-visible') !== shouldShow) {
+      mobBadge.classList.toggle('is-visible', shouldShow);
+    }
   }
 
   function openMoreSheet() {
@@ -76,8 +85,10 @@ window.StudentMobileNav = (function () {
     const sheet = document.getElementById(SHEET_ID);
     const hasSheetOpen = Boolean(sheet && !sheet.hidden);
     const fbPopup = document.getElementById('feedback-popup-modal-overlay');
-    const hasFb = Boolean(fbPopup);
-    document.body.classList.toggle('stu-modal-open', hasActiveModal || hasSheetOpen || hasFb);
+    const shouldLock = hasActiveModal || hasSheetOpen || Boolean(fbPopup);
+    if (document.body.classList.contains('stu-modal-open') !== shouldLock) {
+      document.body.classList.toggle('stu-modal-open', shouldLock);
+    }
   }
 
   function buildBottomNavAndSheet() {
@@ -262,19 +273,59 @@ window.StudentMobileNav = (function () {
   }
 
   function setupObserversAndKeyboardSupport() {
-    // 1. Theo dõi thay đổi huy hiệu SRS, tên người dùng, và trạng thái modal để khóa cuộn nền
+    // 1. Theo dõi đích danh từng nguồn (KHÔNG observe document.body với childList+subtree để tránh vòng lặp vô hạn)
     if (typeof MutationObserver !== 'undefined') {
-      const obs = new MutationObserver(() => {
-        syncDueBadgeFromHeader();
-        syncProfileInSheet();
-        syncModalBodyLock();
+      const headerDueBadge = document.querySelector('.nav-menu .nav-due-badge');
+      if (headerDueBadge) {
+        const badgeObs = new MutationObserver(() => syncDueBadgeFromHeader());
+        badgeObs.observe(headerDueBadge, {
+          attributes: true,
+          attributeFilter: ['class'],
+          childList: true,
+          characterData: true,
+          subtree: true
+        });
+      }
+
+      const headerUserName = document.querySelector('.navbar .user-display-name');
+      if (headerUserName) {
+        const userObs = new MutationObserver(() => syncProfileInSheet());
+        userObs.observe(headerUserName, {
+          childList: true,
+          characterData: true,
+          subtree: true
+        });
+      }
+
+      const modalClassObs = new MutationObserver(() => syncModalBodyLock());
+      const observeModalEl = (el) => {
+        if (!el || el.dataset.stuMobObserved === '1') return;
+        el.dataset.stuMobObserved = '1';
+        modalClassObs.observe(el, { attributes: true, attributeFilter: ['class'] });
+      };
+      document.querySelectorAll('.modal-overlay').forEach(observeModalEl);
+
+      // Chỉ theo dõi con trực tiếp của body (subtree: false) để bắt popup tạo động như feedback-popup / notif-popup
+      const bodyDirectObs = new MutationObserver((mutations) => {
+        let shouldCheck = false;
+        for (const m of mutations) {
+          m.addedNodes.forEach((node) => {
+            if (node && node.nodeType === 1) {
+              if (node.classList && node.classList.contains('modal-overlay')) {
+                observeModalEl(node);
+                shouldCheck = true;
+              } else if (node.id === 'feedback-popup-modal-overlay') {
+                shouldCheck = true;
+              }
+            }
+          });
+          if (m.removedNodes && m.removedNodes.length > 0) {
+            shouldCheck = true;
+          }
+        }
+        if (shouldCheck) syncModalBodyLock();
       });
-      obs.observe(document.body, {
-        attributes: true,
-        attributeFilter: ['class', 'data-theme'],
-        childList: true,
-        subtree: true
-      });
+      bodyDirectObs.observe(document.body, { childList: true, subtree: false });
     }
 
     document.addEventListener('keydown', (e) => {
