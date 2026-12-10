@@ -23,6 +23,22 @@ window.Auth = (function () {
   }
 
   /**
+   * Xóa cờ phiên nhắc bài tập chưa làm để mỗi lần đăng nhập mới đều nhắc ngay
+   */
+  function clearStudentReminderSession() {
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith('minhngoc_pending_assign_reminded_v1:')) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach(k => sessionStorage.removeItem(k));
+    } catch (_) {}
+  }
+
+  /**
    * Đồng bộ mật khẩu vào bảng nội bộ chỉ xem trên Supabase Dashboard (không chặn luồng đăng nhập nếu chưa chạy migration 45)
    */
   async function syncOwnPasswordSafe(db, password) {
@@ -66,6 +82,7 @@ window.Auth = (function () {
     }
 
     if (data && data.session) {
+      clearStudentReminderSession();
       await syncOwnPasswordSafe(db, password);
     }
 
@@ -94,6 +111,9 @@ window.Auth = (function () {
       }
       throw error;
     }
+
+    // Xóa cờ phiên nhắc bài cũ để khi vào dashboard sẽ nhắc ngay nếu còn bài chưa làm
+    clearStudentReminderSession();
 
     // Đồng bộ mật khẩu vào bảng nội bộ trên Supabase Dashboard
     await syncOwnPasswordSafe(db, password);
@@ -145,6 +165,7 @@ window.Auth = (function () {
    * Đăng xuất khỏi hệ thống
    */
   async function logout() {
+    clearStudentReminderSession();
     const db = window.getDb();
     if (db) {
       await db.auth.signOut();

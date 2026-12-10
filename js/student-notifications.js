@@ -58,7 +58,7 @@ window.StudentNotifications = (function () {
   function isStudentBusyInModal() {
     const activeModals = document.querySelectorAll('.modal-overlay.active');
     for (const m of activeModals) {
-      if (m.id !== MODAL_ID) return true;
+      if (m.id !== MODAL_ID && m.id !== PENDING_MODAL_ID) return true;
     }
     if (document.body && document.body.dataset && document.body.dataset.recordingActive === 'true') {
       return true;
@@ -328,6 +328,45 @@ window.StudentNotifications = (function () {
     } catch (_) {}
   }
 
+  /**
+   * Xác định lần tải trang này có phải là lần "vào lại web" mới hay không
+   * (đăng nhập mới, mở trực tiếp/bookmark, F5 tải lại trang, quay lại từ trang ngoài)
+   * Tránh lặp lại popup khi học viên chỉ bấm qua lại giữa các trang nội bộ trong cùng phiên.
+   */
+  function isFreshWebEntry() {
+    try {
+      if (typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function') {
+        const navEntries = performance.getEntriesByType('navigation');
+        const navType = navEntries && navEntries[0] ? navEntries[0].type : '';
+        if (navType === 'reload') return true;
+      }
+    } catch (_) {}
+
+    try {
+      const ref = document.referrer || '';
+      if (!ref) return true;
+      const refUrl = new URL(ref, window.location.href);
+      if (refUrl.origin !== window.location.origin) return true;
+      const p = (refUrl.pathname || '').toLowerCase();
+      if (p === '/' || p.endsWith('/index.html') || p.includes('/admin/')) {
+        return true;
+      }
+    } catch (_) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function hasDeepLinkAssignmentParam() {
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      return Boolean(params.get('open_assign'));
+    } catch (_) {
+      return false;
+    }
+  }
+
   function inferAssignmentType(a) {
     if (a && a.assignment_type && a.assignment_type !== 'vocabulary') return a.assignment_type;
     const titleLower = String((a && a.title) || '').toLowerCase();
@@ -345,9 +384,12 @@ window.StudentNotifications = (function () {
     return '📖 Bài tập từ vựng';
   }
 
-  function formatCountdownLabel(dueDateStr, remainMs) {
+  function formatCountdownLabel(dueDateStr, remainMs, isOverdue) {
+    if (isOverdue) {
+      return { text: '🔴 Quá hạn · Chưa làm', cls: 'is-urgent' };
+    }
     if (!dueDateStr || !Number.isFinite(remainMs)) {
-      return { text: 'Chưa làm', cls: 'is-normal' };
+      return { text: '📝 Chưa làm', cls: 'is-normal' };
     }
     if (remainMs <= 60 * 60 * 1000) {
       const mins = Math.max(1, Math.ceil(remainMs / (60 * 1000)));
@@ -398,6 +440,7 @@ window.StudentNotifications = (function () {
     if (overlay) overlay.classList.remove('active');
     isPendingPopupOpen = false;
     markPendingShownInSession();
+    setTimeout(flushQueuedIfReady, 150);
   }
 
   async function openPendingAssignment(assign) {
@@ -439,6 +482,7 @@ window.StudentNotifications = (function () {
     if (!bodyEl) return;
 
     const nearDueCount = pendingList.filter(x => x._isNearDue).length;
+    const overdueCount = pendingList.filter(x => x._isOverdue).length;
     const shown = pendingList.slice(0, MAX_POPUP_ITEMS);
     const extraCount = Math.max(0, pendingList.length - shown.length);
 
@@ -447,18 +491,24 @@ window.StudentNotifications = (function () {
         titleEl.textContent = nearDueCount === pendingList.length
           ? `⏰ Bạn có ${nearDueCount} bài tập sắp hết hạn!`
           : `⏰ Bạn có ${pendingList.length} bài tập chưa làm (${nearDueCount} sắp hết hạn)!`;
+      } else if (overdueCount === pendingList.length) {
+        titleEl.textContent = `⚠️ Bạn có ${overdueCount} bài tập chưa hoàn thành!`;
       } else {
         titleEl.textContent = `📝 Bạn có ${pendingList.length} bài tập chưa làm!`;
       }
     }
     if (subEl) {
-      subEl.textContent = nearDueCount > 0
-        ? 'Hãy ưu tiên làm các bài gần hết hạn trước để không bị quá hạn nhé.'
-        : 'Bấm "Làm ngay" để mở thẳng bài tập của lớp.';
+      if (nearDueCount > 0) {
+        subEl.textContent = 'Hãy ưu tiên làm các bài gần hết hạn trước để không bị quá hạn nhé.';
+      } else if (overdueCount > 0) {
+        subEl.textContent = `Có ${overdueCount} bài đã qua hạn chót — bấm "Làm ngay" để hoàn thành bù nhé.`;
+      } else {
+        subEl.textContent = 'Bấm "Làm ngay" để mở thẳng bài tập của lớp.';
+      }
     }
 
     bodyEl.innerHTML = shown.map(a => {
-      const dueBadge = formatCountdownLabel(a.due_date, a._remainMs);
+      const dueBadge = formatCountdownLabel(a.due_date, a._remainMs, a._isOverdue);
       const typeLabel = getAssignmentTypeLabel(a._effType);
       const xpVal = Number(a.reward_xp || 30);
       return `
@@ -474,7 +524,7 @@ window.StudentNotifications = (function () {
           </div>
           <div class="notif-popup-item-actions">
             <button type="button" class="btn btn-primary notif-popup-btn-view" data-pending-assign-id="${escapeHtml(a.id)}">
-              Làm ngay
+              ${a._isOverdue ? 'Làm bù ngay' : 'Làm ngay'}
             </button>
           </div>
         </div>
@@ -508,8 +558,44 @@ window.StudentNotifications = (function () {
     overlay.classList.add('active');
   }
 
+  function classifyPendingAssignments(assignments, nowMs = Date.now()) {
+    const doneStatuses = new Set(['submitted', 'completed', 'graded', 'late']);
+    return (Array.isArray(assignments) ? assignments : [])
+      .filter(a => {
+        if (!a || a.is_published === false) return false;
+        if (doneStatuses.has(a.userStatus)) return false;
+        return true;
+      })
+      .map(a => {
+        const dueMs = a.due_date ? Date.parse(a.due_date) : NaN;
+        const hasValidDue = Number.isFinite(dueMs);
+        const remainMs = hasValidDue ? (dueMs - nowMs) : Infinity;
+        const isOverdue = hasValidDue ? (remainMs <= 0) : false;
+        const isNearDue = !isOverdue && remainMs <= NEAR_DUE_MS;
+        const priority = isNearDue ? 0 : (!isOverdue ? 1 : 2);
+        return {
+          ...a,
+          _effType: inferAssignmentType(a),
+          _dueMs: dueMs,
+          _remainMs: remainMs,
+          _isOverdue: isOverdue,
+          _isNearDue: isNearDue,
+          _priority: priority
+        };
+      })
+      .sort((a, b) => {
+        if (a._priority !== b._priority) return a._priority - b._priority;
+        if (a._isOverdue) {
+          // Quá hạn: bài mới quá hạn nhất lên trước
+          return (b._dueMs || 0) - (a._dueMs || 0);
+        }
+        return a._remainMs - b._remainMs;
+      });
+  }
+
   async function checkPendingAssignmentsReminder({ force = false } = {}) {
     if (!isStudentSession || isCheckingPending) return [];
+    if (!force && hasDeepLinkAssignmentParam()) return [];
     if (!force && hasShownPendingInSession()) return [];
     if (!window.Student || typeof window.Student.getActiveClass !== 'function' || typeof window.Student.getClassAssignments !== 'function') {
       return [];
@@ -521,33 +607,10 @@ window.StudentNotifications = (function () {
       if (!activeClass || !activeClass.id) return [];
 
       const assignments = await window.Student.getClassAssignments(activeClass.id);
-      const nowMs = Date.now();
-      const doneStatuses = new Set(['submitted', 'completed', 'graded', 'late']);
-
-      const pending = (Array.isArray(assignments) ? assignments : [])
-        .filter(a => {
-          if (!a || a.is_published === false) return false;
-          if (doneStatuses.has(a.userStatus)) return false;
-          if (a.isPastDue) return false;
-          const dueMs = a.due_date ? Date.parse(a.due_date) : NaN;
-          if (Number.isFinite(dueMs) && dueMs <= nowMs) return false;
-          return true;
-        })
-        .map(a => {
-          const dueMs = a.due_date ? Date.parse(a.due_date) : NaN;
-          const remainMs = Number.isFinite(dueMs) ? (dueMs - nowMs) : Infinity;
-          return {
-            ...a,
-            _effType: inferAssignmentType(a),
-            _remainMs: remainMs,
-            _isNearDue: remainMs <= NEAR_DUE_MS
-          };
-        })
-        .sort((a, b) => a._remainMs - b._remainMs);
+      const pending = classifyPendingAssignments(assignments, Date.now());
 
       if (pending.length === 0) {
-        // Học viên đã hoàn thành hết bài tập hiện tại -> không hiện thông báo
-        markPendingShownInSession();
+        // Học viên đã hoàn thành hết bài tập -> không hiện popup
         return [];
       }
 
@@ -630,7 +693,9 @@ window.StudentNotifications = (function () {
       attachModalBusyObserver();
 
       await checkNow({ showPopup: true });
-      void checkPendingAssignmentsReminder({ force: false });
+      if (!hasDeepLinkAssignmentParam()) {
+        void checkPendingAssignmentsReminder({ force: isFreshWebEntry() });
+      }
 
       if (pollTimerId) clearInterval(pollTimerId);
       pollTimerId = setInterval(() => {
@@ -655,6 +720,15 @@ window.StudentNotifications = (function () {
           void checkNow({ showPopup: true });
         }
       });
+
+      window.addEventListener('pageshow', (e) => {
+        if (e.persisted && isStudentSession) {
+          void checkNow({ showPopup: true });
+          if (lastHiddenAt > 0 && (Date.now() - lastHiddenAt) >= RECHECK_AWAY_MS) {
+            void checkPendingAssignmentsReminder({ force: true });
+          }
+        }
+      });
     } catch (e) {
       console.warn('Khởi tạo StudentNotifications thất bại:', e);
     }
@@ -668,6 +742,7 @@ window.StudentNotifications = (function () {
     init,
     checkNow,
     checkPendingAssignmentsReminder,
+    classifyPendingAssignments,
     markAssignmentRead,
     getUnreadAssignmentIds,
     isAssignmentUnread,

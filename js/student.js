@@ -375,7 +375,7 @@ window.Student = (function () {
 
     const mapped = (assignments || []).map(a => {
       const mySub = (a.submissions || []).find(s => s.student_id === studentId);
-      const isPastDue = new Date() > new Date(a.due_date);
+      const isPastDue = a.due_date ? (new Date() > new Date(a.due_date)) : false;
 
       let status = 'pending';
       if (mySub) {
