@@ -160,16 +160,23 @@ window.AdminCustomAssignment = (function () {
     return document.getElementById(id);
   }
 
-  function formatDatetimeLocalFromIso(isoStr) {
-    if (!isoStr) {
-      const tonight = new Date();
-      tonight.setHours(22, 0, 0, 0);
-      const tzOffset = tonight.getTimezoneOffset() * 60000;
-      return new Date(tonight.getTime() - tzOffset).toISOString().slice(0, 16);
+  function getDueDatePicker() {
+    return window.__assignDueDatePicker || null;
+  }
+
+  function setAssignDueDateValue(isoStr) {
+    const picker = getDueDatePicker();
+    if (picker) {
+      if (isoStr) picker.setIso(isoStr, { emit: true });
+      else picker.setDefaultFuture({ emit: true });
+      return;
     }
-    const d = new Date(isoStr);
-    const tzOffset = d.getTimezoneOffset() * 60000;
-    return new Date(d.getTime() - tzOffset).toISOString().slice(0, 16);
+    const hidden = el('assign-due-date');
+    if (hidden) {
+      hidden.value = window.DateTimeVN
+        ? (isoStr ? window.DateTimeVN.toServerIso(isoStr) : window.DateTimeVN.getDefaultFutureDeadlineIso())
+        : (isoStr || '');
+    }
   }
 
   function showModalAlert(msg, type = 'danger') {
@@ -1694,7 +1701,9 @@ window.AdminCustomAssignment = (function () {
   function renderStep4SummaryAndValidation() {
     const shared = S();
     const title = (el('assign-title') && el('assign-title').value.trim()) || '';
-    const dueDate = (el('assign-due-date') && el('assign-due-date').value) || '';
+    const picker = getDueDatePicker();
+    const dueState = picker ? picker.getValidationState() : null;
+    const dueDate = dueState ? dueState.iso : ((el('assign-due-date') && el('assign-due-date').value) || '');
     const rewardXp = (el('assign-xp') && el('assign-xp').value) || 30;
     const settings = readSettingsFromDom();
 
@@ -1706,6 +1715,10 @@ window.AdminCustomAssignment = (function () {
       questions: state.questions,
       isPublished: true
     });
+    if (dueState && (!dueState.valid || dueState.blocked)) {
+      checkPublish.valid = false;
+      checkPublish.errors.unshift(dueState.errorText || 'Hạn chót đã qua rồi, hãy chọn lại');
+    }
 
     const valBox = el('ca-validation-summary');
     if (valBox) {
@@ -1733,9 +1746,13 @@ window.AdminCustomAssignment = (function () {
         after_due: 'Chỉ hiện đáp án sau hạn chót',
         never: 'Không hiển thị đáp án'
       };
+      const dueSummaryText = (dueDate && window.DateTimeVN)
+        ? window.DateTimeVN.formatDeadlineSummary(dueDate)
+        : (dueDate || '(Chưa chọn)');
       overviewCard.innerHTML = `
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; font-size: 13px;">
           <div><span style="color: var(--text-muted);">Tiêu đề:</span><br><strong>${shared.escapeHtml(title || '(Chưa đặt)')}</strong></div>
+          <div><span style="color: var(--text-muted);">Hạn nộp (24 giờ VN):</span><br><strong>${shared.escapeHtml(dueSummaryText)}</strong></div>
           <div><span style="color: var(--text-muted);">Xáo trộn:</span><br><strong>${settings.shuffle_questions ? 'Xáo câu' : 'Giữ câu'} · ${settings.shuffle_options ? 'Xáo đáp án' : 'Giữ đáp án'}</strong></div>
           <div><span style="color: var(--text-muted);">Thời gian & Lượt:</span><br><strong>${settings.time_limit_minutes ? settings.time_limit_minutes + ' phút' : 'Không giới hạn'} · ${settings.max_attempts ? settings.max_attempts + ' lượt' : 'Vô hạn lượt'}</strong></div>
           <div><span style="color: var(--text-muted);">Ngưỡng đạt & Đáp án:</span><br><strong>≥ ${settings.pass_score_percent}% · ${shared.escapeHtml(revealLabels[settings.answer_reveal_mode] || '')}</strong></div>
@@ -1775,10 +1792,19 @@ window.AdminCustomAssignment = (function () {
 
     const title = (el('assign-title') && el('assign-title').value.trim()) || '';
     const lessonId = (el('assign-lesson') && el('assign-lesson').value) || null;
-    const dueDateRaw = (el('assign-due-date') && el('assign-due-date').value) || '';
+    const picker = getDueDatePicker();
+    const dueState = picker ? picker.getValidationState() : null;
+    const dueDateRaw = dueState ? dueState.iso : ((el('assign-due-date') && el('assign-due-date').value) || '');
     const rewardXp = (el('assign-xp') && el('assign-xp').value) || 30;
     const description = (el('assign-desc') && el('assign-desc').value.trim()) || '';
     const settings = readSettingsFromDom();
+
+    if (dueState && (!dueState.valid || (isPublished && dueState.blocked))) {
+      showModalAlert(dueState.errorText || 'Hạn chót đã qua rồi, hãy chọn lại');
+      if (state.step !== 1) goToStep(1);
+      picker.focus();
+      return;
+    }
 
     const check = shared.validateCustomAssignment({
       title,
@@ -1797,9 +1823,10 @@ window.AdminCustomAssignment = (function () {
         focusFirstInvalidQuestion(firstErrIdx);
       } else if ((!title || !dueDateRaw) && state.step !== 1) {
         goToStep(1);
-        const targetInp = !title ? el('assign-title') : el('assign-due-date');
-        if (targetInp) {
-          try { targetInp.focus(); } catch (e) {}
+        if (!title && el('assign-title')) {
+          try { el('assign-title').focus(); } catch (e) {}
+        } else if (picker) {
+          picker.focus();
         }
       }
       return;
@@ -1812,6 +1839,24 @@ window.AdminCustomAssignment = (function () {
     if (anyUploading) {
       showModalAlert('Đang có file âm thanh đang tải lên. Vui lòng đợi hoàn tất hoặc hủy trước khi lưu!');
       return;
+    }
+
+    const serverDueIso = window.DateTimeVN
+      ? window.DateTimeVN.toServerIso(dueDateRaw)
+      : new Date(dueDateRaw).toISOString();
+
+    if (isPublished && window.DateTimeVN && typeof window.DateTimeVN.openAssignConfirmModal === 'function') {
+      const classNameEl = el('class-detail-name');
+      const totalPts = Math.round(state.questions.reduce((s, q) => s + Number(q.points || 1), 0) * 100) / 100;
+      const confirmed = await window.DateTimeVN.openAssignConfirmModal({
+        title,
+        className: classNameEl ? classNameEl.textContent.trim() : '',
+        dueIso: serverDueIso,
+        rewardXp: parseInt(rewardXp || 30, 10),
+        extraLine: `${state.questions.length} câu hỏi · Tổng ${totalPts} điểm`,
+        confirmLabel: state.editingAssignmentId ? '💾 Xác nhận lưu & giao bài' : '🚀 Xác nhận giao ngay'
+      });
+      if (!confirmed) return;
     }
 
     const draftBtn = el('btn-ca-save-draft');
@@ -1828,7 +1873,7 @@ window.AdminCustomAssignment = (function () {
         lessonId,
         title,
         description,
-        dueDate: new Date(dueDateRaw).toISOString(),
+        dueDate: serverDueIso,
         rewardXp: parseInt(rewardXp || 30, 10),
         isPublished,
         customSettings: settings,
@@ -2164,7 +2209,7 @@ window.AdminCustomAssignment = (function () {
 
       if (el('assign-title')) el('assign-title').value = assign.title || '';
       if (el('assign-lesson')) el('assign-lesson').value = assign.lesson_id || '';
-      if (el('assign-due-date')) el('assign-due-date').value = formatDatetimeLocalFromIso(assign.due_date);
+      setAssignDueDateValue(assign.due_date);
       if (el('assign-xp')) el('assign-xp').value = String(assign.reward_xp ?? 30);
       if (el('assign-desc')) el('assign-desc').value = assign.description || '';
 
@@ -2326,10 +2371,9 @@ window.AdminCustomAssignment = (function () {
 
                       let submittedTime = '—';
                       if (st.last_submitted_at) {
-                        const d = new Date(st.last_submitted_at);
-                        if (!Number.isNaN(d.getTime())) {
-                          submittedTime = d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-                        }
+                        submittedTime = window.DateTimeVN
+                          ? window.DateTimeVN.formatDateTime(st.last_submitted_at, { fallback: '—' })
+                          : '—';
                       }
 
                       return `

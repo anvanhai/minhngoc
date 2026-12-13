@@ -84,9 +84,112 @@ document.addEventListener('DOMContentLoaded', async function () {
   const btnOpenCreateAssignment = document.getElementById('btn-open-create-assignment');
   const formCreateAssignment = document.getElementById('form-create-assignment');
   const assignLessonSelect = document.getElementById('assign-lesson');
-  const assignDueDate = document.getElementById('assign-due-date');
+  const assignDueDatePickerHost = document.getElementById('assign-due-date-picker-host');
   const assignModalAlert = document.getElementById('assign-modal-alert');
   const btnSubmitAssignment = document.getElementById('btn-submit-assignment');
+
+  // Mount bộ chọn ngày giờ 24h Việt Nam cho modal giao bài
+  let assignDueDatePicker = null;
+  if (assignDueDatePickerHost && window.DateTimeVN && typeof window.DateTimeVN.mountPicker === 'function') {
+    assignDueDatePicker = window.DateTimeVN.mountPicker(assignDueDatePickerHost, {
+      hiddenInputId: 'assign-due-date',
+      labelPrefix: 'Hạn nộp',
+      onChange: (st) => {
+        if (btnSubmitAssignment) {
+          btnSubmitAssignment.disabled = Boolean(st.blocked);
+        }
+      }
+    });
+    window.__assignDueDatePicker = assignDueDatePicker;
+  }
+
+  // Modal Đổi hạn chót bài tập đã giao
+  const modalEditDeadline = document.getElementById('modal-edit-assignment-deadline');
+  const formEditDeadline = document.getElementById('form-edit-assignment-deadline');
+  const editDeadlineAssignTitle = document.getElementById('edit-deadline-assign-title');
+  const editDeadlineAlert = document.getElementById('edit-deadline-alert');
+  const editDeadlinePickerHost = document.getElementById('edit-deadline-picker-host');
+  const btnSaveDeadline = document.getElementById('btn-save-assignment-deadline');
+  let editingDeadlineAssignment = null;
+  let editDeadlinePicker = null;
+  if (editDeadlinePickerHost && window.DateTimeVN && typeof window.DateTimeVN.mountPicker === 'function') {
+    editDeadlinePicker = window.DateTimeVN.mountPicker(editDeadlinePickerHost, {
+      hiddenInputId: 'edit-deadline-due-date',
+      labelPrefix: 'Hạn nộp mới',
+      onChange: (st) => {
+        if (btnSaveDeadline) {
+          btnSaveDeadline.disabled = Boolean(st.blocked);
+        }
+      }
+    });
+  }
+
+  function closeEditDeadlineModal() {
+    if (modalEditDeadline) modalEditDeadline.classList.remove('active');
+    editingDeadlineAssignment = null;
+  }
+
+  document.querySelectorAll('[data-close="modal-edit-assignment-deadline"]').forEach(btn => {
+    btn.addEventListener('click', closeEditDeadlineModal);
+  });
+  if (modalEditDeadline) {
+    modalEditDeadline.addEventListener('click', (e) => {
+      if (e.target === modalEditDeadline) closeEditDeadlineModal();
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modalEditDeadline && modalEditDeadline.classList.contains('active')) {
+      closeEditDeadlineModal();
+    }
+  });
+
+  if (formEditDeadline) {
+    formEditDeadline.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!editingDeadlineAssignment || !editDeadlinePicker) return;
+      if (editDeadlineAlert) {
+        editDeadlineAlert.className = 'alert';
+        editDeadlineAlert.textContent = '';
+      }
+
+      const st = editDeadlinePicker.getValidationState();
+      if (!st.valid || st.blocked) {
+        if (editDeadlineAlert) {
+          editDeadlineAlert.className = 'alert alert-danger show';
+          editDeadlineAlert.textContent = st.errorText || 'Hạn chót đã qua rồi, hãy chọn lại';
+        }
+        editDeadlinePicker.focus();
+        return;
+      }
+
+      try {
+        if (btnSaveDeadline) {
+          btnSaveDeadline.disabled = true;
+          btnSaveDeadline.textContent = '⏳ Đang lưu...';
+        }
+        await window.Admin.updateAssignment(editingDeadlineAssignment.id, {
+          dueDate: st.iso
+        });
+        const savedTitle = editingDeadlineAssignment.title || 'bài tập';
+        const formattedNew = window.DateTimeVN
+          ? window.DateTimeVN.formatDeadlineSummary(st.iso)
+          : st.iso;
+        closeEditDeadlineModal();
+        showAlert(`Đã đổi hạn chót cho "${savedTitle}" thành ${formattedNew}!`, 'success');
+        await loadClassAssignmentsList();
+      } catch (err) {
+        if (editDeadlineAlert) {
+          editDeadlineAlert.className = 'alert alert-danger show';
+          editDeadlineAlert.textContent = (err && err.message) ? err.message : 'Không lưu được hạn chót mới. Vui lòng thử lại.';
+        }
+      } finally {
+        if (btnSaveDeadline) {
+          btnSaveDeadline.disabled = false;
+          btnSaveDeadline.textContent = '💾 Lưu hạn chót mới';
+        }
+      }
+    });
+  }
 
   // Promotion Modal (Lên cấp / Chuyển lớp)
   const modalPromoteStudent = document.getElementById('modal-promote-student');
@@ -95,6 +198,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   const promoteCurrentClassName = document.getElementById('promote-current-class-name');
   const selectTargetClass = document.getElementById('select-target-class');
   const promoteNote = document.getElementById('promote-note');
+  const promoteAllowReview = document.getElementById('promote-allow-review');
   const promoteModalAlert = document.getElementById('promote-modal-alert');
   const btnSubmitPromote = document.getElementById('btn-submit-promote');
   let selectedStudentForPromote = null;
@@ -176,7 +280,9 @@ document.addEventListener('DOMContentLoaded', async function () {
       // Render Stats
       statCurrentLesson.textContent = `Bài ${currentClass.current_lesson_order || 1}`;
       statUnlockMode.textContent = currentClass.unlock_mode === 'all_open' ? 'Mở toàn bộ bài' : 'Tuần tự từng bài';
-      statStartDate.textContent = currentClass.start_date ? new Date(currentClass.start_date).toLocaleDateString('vi-VN') : 'Chưa rõ';
+      statStartDate.textContent = currentClass.start_date
+        ? (window.DateTimeVN ? window.DateTimeVN.formatDate(currentClass.start_date) : new Date(currentClass.start_date).toLocaleDateString('vi-VN'))
+        : 'Chưa rõ';
 
       selectUnlockMode.value = currentClass.unlock_mode || 'sequential';
       settingClassName.value = currentClass.name || '';
@@ -216,9 +322,12 @@ document.addEventListener('DOMContentLoaded', async function () {
         renderClassLessonsTable();
       }
 
-      // 4. Tải danh sách học sinh & bài tập
+      // 4. Tải danh sách học sinh, bài tập & ma trận tiến độ bài ôn cuối bài
       await loadClassStudentsList();
       await loadClassAssignmentsList();
+      if (window.AdminLessonReviewMatrix && typeof window.AdminLessonReviewMatrix.load === 'function') {
+        void window.AdminLessonReviewMatrix.load(classId);
+      }
 
       if (activeTabId === 'tab-leaderboard' && typeof loadClassLeaderboardAndAudit === 'function') {
         await loadClassLeaderboardAndAudit();
@@ -591,8 +700,25 @@ document.addEventListener('DOMContentLoaded', async function () {
               ${formatStudyCellTime(st.last_week_seconds)}
             </button>
           </td>
-          <td>${st.joinedAt ? new Date(st.joinedAt).toLocaleDateString('vi-VN') : '--'}</td>
-          <td><span class="badge-status badge-ongoing">${escHtml(statusLabel)}</span></td>
+          <td>${st.joinedAt ? (window.DateTimeVN ? window.DateTimeVN.formatDate(st.joinedAt) : new Date(st.joinedAt).toLocaleDateString('vi-VN')) : '--'}</td>
+          <td>
+            <span class="badge-status badge-ongoing">${escHtml(statusLabel)}</span>
+            ${(Array.isArray(st.pastReviews) && st.pastReviews.length > 0) ? `
+              <div class="past-review-cell-list">
+                ${st.pastReviews.map(pr => {
+                  const isOn = Boolean(pr.allow_review);
+                  const lbl = cleanStr(pr.curriculum_level || pr.curriculum_title, 'Giáo trình cũ');
+                  const fullTitle = cleanStr(pr.curriculum_title, 'Giáo trình cũ');
+                  return `
+                    <label class="past-review-toggle-item ${isOn ? 'is-on' : 'is-off'}" title="${escHtml(fullTitle)} (${escHtml(cleanStr(pr.old_class_name, 'Lớp cũ'))})">
+                      <input type="checkbox" class="chk-toggle-past-review" data-enrollment-id="${escHtml(pr.enrollment_id)}" data-student-name="${escHtml(displayName)}" data-curr-title="${escHtml(fullTitle)}" ${isOn ? 'checked' : ''}>
+                      <span class="past-review-toggle-text">${isOn ? 'Có quyền xem lại' : 'Đã tắt xem lại'}: <strong>${escHtml(lbl)}</strong></span>
+                    </label>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+          </td>
           <td style="text-align: right;">
             <div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">
               <button type="button" class="btn btn-outline btn-sm btn-open-student-study-hist" data-student-id="${escHtml(st.id)}" data-name="${escHtml(displayName)}" data-username="${escHtml(username)}" title="Xem lịch sử thời gian học 8 tuần">
@@ -645,6 +771,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
         promoteStudentName.textContent = stName;
         promoteCurrentClassName.textContent = currentClass.name;
+        if (promoteAllowReview) promoteAllowReview.checked = true;
         promoteModalAlert.className = 'alert';
         promoteModalAlert.textContent = '';
         selectTargetClass.innerHTML = '<option value="">Đang tải danh sách lớp...</option>';
@@ -667,6 +794,61 @@ document.addEventListener('DOMContentLoaded', async function () {
           }
         } catch (e) {
           selectTargetClass.innerHTML = '<option value="">Lỗi tải danh sách lớp</option>';
+        }
+      });
+    });
+
+    // Gắn sự kiện công tắc Bật / Tắt quyền xem lại giáo trình lớp cũ
+    document.querySelectorAll('.chk-toggle-past-review').forEach(chk => {
+      chk.addEventListener('change', async () => {
+        const enrollId = chk.getAttribute('data-enrollment-id');
+        const stName = chk.getAttribute('data-student-name') || 'học viên';
+        const currTitle = chk.getAttribute('data-curr-title') || 'giáo trình cũ';
+        const nextAllowed = chk.checked;
+        const wrapLabel = chk.closest('.past-review-toggle-item');
+        const textSpan = wrapLabel ? wrapLabel.querySelector('.past-review-toggle-text') : null;
+
+        try {
+          chk.disabled = true;
+          if (!window.Admin || typeof window.Admin.setStudentPastReviewAccess !== 'function') {
+            throw new Error('Vui lòng tải lại trang để cập nhật chức năng.');
+          }
+          await window.Admin.setStudentPastReviewAccess(enrollId, nextAllowed);
+
+          // Đồng bộ state cục bộ
+          classStudentsRows.forEach(row => {
+            if (Array.isArray(row.pastReviews)) {
+              row.pastReviews.forEach(pr => {
+                if (String(pr.enrollment_id) === String(enrollId)) {
+                  pr.allow_review = nextAllowed;
+                }
+              });
+            }
+          });
+
+          if (wrapLabel) {
+            wrapLabel.classList.toggle('is-on', nextAllowed);
+            wrapLabel.classList.toggle('is-off', !nextAllowed);
+          }
+          if (textSpan) {
+            const strongEl = textSpan.querySelector('strong');
+            const lvlText = strongEl ? strongEl.textContent : currTitle;
+            textSpan.innerHTML = `${nextAllowed ? 'Có quyền xem lại' : 'Đã tắt xem lại'}: <strong>${escHtml(lvlText)}</strong>`;
+          }
+          showStudentsStudyAlert(
+            nextAllowed
+              ? `✅ Đã BẬT quyền xem lại "${currTitle}" cho ${stName}.`
+              : `🔒 Đã TẮT quyền xem lại "${currTitle}" của ${stName}.`,
+            'success'
+          );
+        } catch (err) {
+          chk.checked = !nextAllowed;
+          showStudentsStudyAlert(
+            `Không cập nhật được quyền xem lại: ${(err && err.message) ? err.message : 'Lỗi kết nối.'}`,
+            'danger'
+          );
+        } finally {
+          chk.disabled = false;
         }
       });
     });
@@ -721,7 +903,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         const tMin = Math.round((Number(st.today_seconds || 0)) / 60);
         const wMin = Math.round((Number(st.this_week_seconds || 0)) / 60);
         const lwMin = Math.round((Number(st.last_week_seconds || 0)) / 60);
-        const joined = st.joinedAt ? new Date(st.joinedAt).toLocaleDateString('vi-VN') : '';
+        const joined = st.joinedAt ? (window.DateTimeVN ? window.DateTimeVN.formatDate(st.joinedAt) : new Date(st.joinedAt).toLocaleDateString('vi-VN')) : '';
         return [
           cleanStr(st.display_name || st.username, 'Học viên'),
           cleanStr(st.username),
@@ -794,10 +976,31 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
       };
 
-      const [students, studyRes] = await Promise.all([
+      const fetchPastReviewsSafe = async () => {
+        if (!window.Admin || typeof window.Admin.getClassStudentsPastReviewStatus !== 'function') {
+          return [];
+        }
+        try {
+          return await window.Admin.getClassStudentsPastReviewStatus(classId);
+        } catch (err) {
+          console.warn('Chưa tải được trạng thái quyền xem lại giáo trình cũ:', err);
+          return [];
+        }
+      };
+
+      const [students, studyRes, pastReviewRows] = await Promise.all([
         window.Admin.getClassStudents(classId),
-        fetchStudyTimeSafe()
+        fetchStudyTimeSafe(),
+        fetchPastReviewsSafe()
       ]);
+
+      const pastReviewsByStudent = new Map();
+      (Array.isArray(pastReviewRows) ? pastReviewRows : []).forEach(pr => {
+        const sid = String(pr.student_id || '');
+        if (!sid) return;
+        if (!pastReviewsByStudent.has(sid)) pastReviewsByStudent.set(sid, []);
+        pastReviewsByStudent.get(sid).push(pr);
+      });
 
       statStudentCount.textContent = students.length;
       countStudentsTab.textContent = students.length;
@@ -828,7 +1031,8 @@ document.addEventListener('DOMContentLoaded', async function () {
           ...st,
           today_seconds: Number(stTime.today_seconds || 0),
           this_week_seconds: Number(stTime.this_week_seconds || 0),
-          last_week_seconds: Number(stTime.last_week_seconds || 0)
+          last_week_seconds: Number(stTime.last_week_seconds || 0),
+          pastReviews: pastReviewsByStudent.get(String(st.id)) || []
         };
       });
 
@@ -856,10 +1060,12 @@ document.addEventListener('DOMContentLoaded', async function () {
 
       assignmentsTableBody.innerHTML = assignments.map(a => {
         const lessonText = a.lesson ? `Bài ${a.lesson.order_index}: ${escHtml(a.lesson.title_zh)}` : '<span style="color: var(--text-light);">Tự do</span>';
-        const dueFormatted = new Date(a.due_date).toLocaleString('vi-VN', {
-          hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'
-        });
-        const isPastDue = new Date() > new Date(a.due_date);
+        const dueFormatted = window.DateTimeVN
+          ? window.DateTimeVN.formatDateTime(a.due_date, { fallback: 'Không giới hạn' })
+          : (a.due_date ? new Date(a.due_date).toLocaleString('vi-VN') : 'Không giới hạn');
+        const isPastDue = window.DateTimeVN
+          ? window.DateTimeVN.isPastDue(a.due_date)
+          : (a.due_date ? new Date() > new Date(a.due_date) : false);
 
         let typeBadge = '<span class="badge-status" style="background: rgba(74, 222, 128, 0.18); color: #16a34a;">📖 Từ vựng</span>';
         if (a.assignment_type === 'listening') {
@@ -901,6 +1107,7 @@ document.addEventListener('DOMContentLoaded', async function () {
               </button>
             </td>
             <td style="text-align: right; white-space: nowrap;">
+              <button type="button" class="btn btn-outline btn-sm btn-edit-assignment-deadline" data-id="${a.id}" data-title="${encodeURIComponent(a.title || '')}" data-due="${encodeURIComponent(a.due_date || '')}" style="margin-right: 4px;" title="Đổi hạn chót nộp bài">⏰ Đổi hạn</button>
               ${a.assignment_type === 'custom' ? `
                 <button type="button" class="btn btn-outline btn-sm btn-edit-custom-assignment" data-id="${a.id}" style="margin-right: 4px;" title="Sửa hoặc xem câu hỏi">✏️ Sửa</button>
               ` : ''}
@@ -923,6 +1130,30 @@ document.addEventListener('DOMContentLoaded', async function () {
           } else {
             await openSubmissionsModal(assignId, assignTitle, assignType);
           }
+        });
+      });
+
+      // Gắn sự kiện Đổi hạn chót (cho mọi loại bài tập đã giao)
+      document.querySelectorAll('.btn-edit-assignment-deadline').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (!modalEditDeadline || !editDeadlinePicker) return;
+          const assignId = btn.getAttribute('data-id');
+          const assignTitle = decodeURIComponent(btn.getAttribute('data-title') || '');
+          const assignDue = decodeURIComponent(btn.getAttribute('data-due') || '');
+          editingDeadlineAssignment = { id: assignId, title: assignTitle, due_date: assignDue };
+          if (editDeadlineAssignTitle) {
+            editDeadlineAssignTitle.textContent = assignTitle || 'Bài tập';
+          }
+          if (editDeadlineAlert) {
+            editDeadlineAlert.className = 'alert';
+            editDeadlineAlert.textContent = '';
+          }
+          if (assignDue) {
+            editDeadlinePicker.setIso(assignDue, { emit: true });
+          } else {
+            editDeadlinePicker.setDefaultFuture({ emit: true });
+          }
+          modalEditDeadline.classList.add('active');
         });
       });
 
@@ -1348,12 +1579,10 @@ document.addEventListener('DOMContentLoaded', async function () {
       window.AdminCustomAssignment.setModeActive(false);
     }
 
-    // Tự động điền hạn chót tối nay
-    const tonight = new Date();
-    tonight.setHours(22, 0, 0, 0);
-    const tzOffset = tonight.getTimezoneOffset() * 60000;
-    const localISOTime = new Date(tonight.getTime() - tzOffset).toISOString().slice(0, 16);
-    assignDueDate.value = localISOTime;
+    // Mặc định hạn chót luôn nằm trong tương lai theo giờ Việt Nam (Ngày mai 22:00)
+    if (assignDueDatePicker) {
+      assignDueDatePicker.setDefaultFuture({ emit: true });
+    }
 
     modalCreateAssignment.classList.add('active');
   });
@@ -1435,14 +1664,9 @@ document.addEventListener('DOMContentLoaded', async function () {
 
   function formatSubmissionDate(dateStr) {
     if (!dateStr) return '';
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleString('vi-VN', {
-        hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'
-      });
-    } catch (e) {
-      return '';
-    }
+    return window.DateTimeVN
+      ? window.DateTimeVN.formatDateTime(dateStr, { fallback: '' })
+      : '';
   }
 
   async function openSubmissionsModal(assignId, assignTitle, assignType) {
@@ -1814,9 +2038,18 @@ document.addEventListener('DOMContentLoaded', async function () {
     }
     const title = document.getElementById('assign-title').value.trim();
     const lessonId = assignLessonSelect.value || null;
-    const dueDate = assignDueDate.value;
+    const dueState = assignDueDatePicker
+      ? assignDueDatePicker.getValidationState()
+      : { valid: false, blocked: true, iso: '', errorText: 'Chưa khởi tạo bộ chọn ngày giờ.' };
     const rewardXp = document.getElementById('assign-xp').value;
     const description = document.getElementById('assign-desc').value.trim();
+
+    if (!dueState.valid || dueState.blocked) {
+      assignModalAlert.className = 'alert alert-danger show';
+      assignModalAlert.textContent = dueState.errorText || 'Hạn chót đã qua rồi, hãy chọn lại';
+      if (assignDueDatePicker) assignDueDatePicker.focus();
+      return;
+    }
 
     let speakingPrompt = null;
     let speakingPinyin = null;
@@ -1846,6 +2079,18 @@ document.addEventListener('DOMContentLoaded', async function () {
       }
     }
 
+    // Hộp thoại xác nhận tóm tắt trước khi giao bài
+    if (window.DateTimeVN && typeof window.DateTimeVN.openAssignConfirmModal === 'function') {
+      const confirmed = await window.DateTimeVN.openAssignConfirmModal({
+        title,
+        className: currentClass ? currentClass.name : '',
+        dueIso: dueState.iso,
+        rewardXp: parseInt(rewardXp || 30, 10),
+        confirmLabel: 'Xác nhận giao bài'
+      });
+      if (!confirmed) return;
+    }
+
     try {
       btnSubmitAssignment.disabled = true;
       btnSubmitAssignment.textContent = 'Đang giao bài...';
@@ -1854,7 +2099,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         classId,
         lessonId,
         title,
-        dueDate: new Date(dueDate).toISOString(),
+        dueDate: dueState.iso,
         rewardXp,
         description,
         assignmentType,
@@ -1898,15 +2143,20 @@ document.addEventListener('DOMContentLoaded', async function () {
       btnSubmitPromote.disabled = true;
       btnSubmitPromote.textContent = 'Đang chuyển lớp...';
 
+      const allowReviewVal = promoteAllowReview ? Boolean(promoteAllowReview.checked) : true;
       const res = await window.Admin.promoteOrTransferStudent(
         selectedStudentForPromote,
         classId,
         targetClassId,
-        note
+        note,
+        allowReviewVal
       );
 
       modalPromoteStudent.classList.remove('active');
-      showAlert(`🎉 Đã chuyển học sinh sang lớp "${res.new_class}" thành công! Lịch sử lớp cũ đã được bảo lưu trọn vẹn.`, 'success');
+      showAlert(
+        `🎉 Đã chuyển học sinh sang lớp "${res.new_class}" thành công! ${allowReviewVal ? 'Học viên vẫn xem lại được giáo trình lớp cũ.' : 'Đã tắt quyền xem lại giáo trình lớp cũ.'}`,
+        'success'
+      );
       await loadClassStudentsList();
 
     } catch (err) {
@@ -1996,21 +2246,10 @@ document.addEventListener('DOMContentLoaded', async function () {
   function formatVnDateTime(isoStr, withSeconds = false) {
     const raw = safeStr(isoStr);
     if (!raw) return '';
-    try {
-      const opts = {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false
-      };
-      if (withSeconds) opts.second = '2-digit';
-      return new Date(raw).toLocaleString('vi-VN', opts);
-    } catch (e) {
-      return raw;
+    if (window.DateTimeVN && typeof window.DateTimeVN.formatDateTime === 'function') {
+      return window.DateTimeVN.formatDateTime(raw, { withSeconds, fallback: raw });
     }
+    return raw;
   }
 
   function showLbError(msg, retryFn = null) {

@@ -52,13 +52,10 @@ window.StudentCustomAssignment = (function () {
 
   function formatVnTime(isoStr) {
     if (!isoStr) return '--';
-    try {
-      return new Date(isoStr).toLocaleString('vi-VN', {
-        hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'
-      });
-    } catch (_) {
-      return '';
+    if (window.DateTimeVN && typeof window.DateTimeVN.formatDateTime === 'function') {
+      return window.DateTimeVN.formatDateTime(isoStr, { fallback: '--' });
     }
+    return '--';
   }
 
   // ---------------------------------------------------------------------------
@@ -132,7 +129,9 @@ window.StudentCustomAssignment = (function () {
           if (statusEl) statusEl.textContent = '💾 Đang lưu nháp...';
           await window.Student.saveCustomAttemptDraft(attemptId, answers);
           if (statusEl) {
-            const nowStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const nowStr = window.DateTimeVN
+              ? window.DateTimeVN.formatTime(new Date(), { withSeconds: true })
+              : new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
             statusEl.textContent = `✓ Đã lưu nháp (${nowStr})`;
           }
         } catch (err) {

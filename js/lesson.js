@@ -12,6 +12,8 @@ document.addEventListener('DOMContentLoaded', async function () {
   const urlParams = new URLSearchParams(window.location.search);
   const lessonId = urlParams.get('id');
   const classId = urlParams.get('class_id');
+  const isPastReviewMode = urlParams.get('review_mode') === '1';
+  const reviewCurriculumId = (urlParams.get('review_curriculum_id') || '').trim();
   const initialMode = urlParams.get('mode') || 'vocab';
 
   if (!lessonId) {
@@ -21,6 +23,8 @@ document.addEventListener('DOMContentLoaded', async function () {
   }
 
   let words = [];
+  let pastReviewAssignments = [];
+  let pastSlidesPreloaded = null;
   let currentVocabIndex = 0;
   let currentFcIndex = 0;
   let hanziWriterInstance = null;
@@ -185,55 +189,115 @@ document.addEventListener('DOMContentLoaded', async function () {
 
   // 1. Tải thông tin bài học và danh sách từ vựng
   try {
-    await resolveStudentClassId();
-    const db = window.getDb();
-    const { data: lessonData } = await db
-      .from('lessons')
-      .select('*, curriculum:curriculums(title)')
-      .eq('id', lessonId)
-      .single();
-
-    if (lessonData) {
-      currentLessonData = lessonData;
-      lessonHeaderTitle.textContent = `Bài ${lessonData.order_index}: ${lessonData.title_zh}`;
-      document.title = `Bài ${lessonData.order_index}: ${lessonData.title_zh} — Minh Ngọc HSK`;
-
-      const lessonRewardXp = typeof lessonData.reward_xp === 'number' ? lessonData.reward_xp : 50;
+    if (isPastReviewMode) {
+      // CHẾ ĐỘ XEM LẠI GIÁO TRÌNH LỚP CŨ: qua RPC bảo mật, chỉ đọc, không cộng XP
+      const reviewBanner = document.getElementById('past-lesson-review-banner');
+      const reviewBannerDesc = document.getElementById('past-lesson-review-banner-desc');
+      if (reviewBanner) reviewBanner.style.display = 'block';
+      if (btnBackLink) {
+        btnBackLink.href = reviewCurriculumId
+          ? `curriculum.html?review_curriculum_id=${encodeURIComponent(reviewCurriculumId)}`
+          : 'dashboard.html';
+      }
+      if (tabBtnQuiz) tabBtnQuiz.style.display = 'none';
+      if (tabBtnAssignments) tabBtnAssignments.textContent = '📋 Bài Tập Lớp Cũ';
       const lessonHeaderXp = document.getElementById('lesson-header-xp');
       if (lessonHeaderXp) {
-        lessonHeaderXp.textContent = `Hoàn thành bài để nhận +${lessonRewardXp} XP`;
-        lessonHeaderXp.title = `Học xong từ vựng để nhận +10 XP và đạt Quiz ≥ 80% để hoàn thành bài nhận +${lessonRewardXp} XP`;
+        lessonHeaderXp.textContent = 'Chế độ xem lại (0 XP)';
+        lessonHeaderXp.title = 'Xem lại bài học lớp cũ không cộng XP và không thay đổi xếp hạng lớp hiện tại';
       }
-    }
 
-    words = await window.Student.getLessonWords(lessonId);
+      const pastData = await window.Student.getPastLessonContent(lessonId);
+      const lessonData = pastData && pastData.lesson ? pastData.lesson : null;
+      const currData = pastData && pastData.curriculum ? pastData.curriculum : null;
+      if (!lessonData) {
+        throw new Error('Không tải được nội dung bài học lớp cũ.');
+      }
 
-    if (!words || words.length === 0) {
-      modeVocabContainer.innerHTML = `
-        <div class="card" style="text-align: center; padding: 40px; color: var(--text-muted);">
-          <div style="font-size: 40px; margin-bottom: 12px;">📭</div>
-          <h3 style="margin-bottom: 8px;">Bài học này chưa có từ vựng</h3>
-          <p style="font-size: 14px;">Giáo viên đang cập nhật danh sách từ cho bài học này. Bạn có thể xem Slide bài giảng nếu có!</p>
-        </div>
-      `;
-      lessonWordCounter.textContent = 'Từ 0 / 0';
-    }
+      currentLessonData = lessonData;
+      lessonHeaderTitle.textContent = `Bài ${lessonData.order_index}: ${lessonData.title_zh}`;
+      document.title = `[Xem lại] Bài ${lessonData.order_index}: ${lessonData.title_zh} — Minh Ngọc HSK`;
+      if (reviewBannerDesc) {
+        const currLabel = currData ? `${currData.title || ''} (${currData.level || ''})` : 'giáo trình cũ';
+        const oldClsLabel = pastData.old_class_name ? ` · Lớp cũ: ${pastData.old_class_name}` : '';
+        reviewBannerDesc.textContent = `Đang xem lại ${currLabel}${oldClsLabel}. Không cộng XP và không ảnh hưởng tiến độ hay xếp hạng lớp hiện tại.`;
+      }
 
-    if (classId) {
-      btnBackLink.href = `curriculum.html`;
-    }
+      words = Array.isArray(pastData.vocabularies) ? pastData.vocabularies : [];
+      pastSlidesPreloaded = Array.isArray(pastData.slides) ? pastData.slides : [];
+      pastReviewAssignments = Array.isArray(pastData.past_assignments) ? pastData.past_assignments : [];
 
-    // Chọn chế độ ban đầu
-    if (initialMode === 'flashcard') {
-      switchMode('flashcard');
-    } else if (initialMode === 'quiz') {
-      switchMode('quiz');
-    } else if (initialMode === 'slides') {
-      switchMode('slides');
-    } else if (initialMode === 'assignments' || initialMode === 'review') {
-      switchMode('assignments');
+      if (words.length === 0) {
+        modeVocabContainer.innerHTML = `
+          <div class="card" style="text-align: center; padding: 40px; color: var(--text-muted);">
+            <div style="font-size: 40px; margin-bottom: 12px;">📭</div>
+            <h3 style="margin-bottom: 8px;">Bài học này chưa có từ vựng</h3>
+            <p style="font-size: 14px;">Bạn vẫn có thể xem Slide bài giảng hoặc kết quả bài tập lớp cũ ở các tab bên cạnh.</p>
+          </div>
+        `;
+        lessonWordCounter.textContent = 'Từ 0 / 0';
+      }
+
+      if (initialMode === 'flashcard') {
+        switchMode('flashcard');
+      } else if (initialMode === 'slides') {
+        switchMode('slides');
+      } else if (initialMode === 'assignments' || initialMode === 'review') {
+        switchMode('assignments');
+      } else {
+        switchMode('vocab');
+      }
     } else {
-      switchMode('vocab');
+      await resolveStudentClassId();
+      const db = window.getDb();
+      const { data: lessonData } = await db
+        .from('lessons')
+        .select('*, curriculum:curriculums(title)')
+        .eq('id', lessonId)
+        .single();
+
+      if (lessonData) {
+        currentLessonData = lessonData;
+        lessonHeaderTitle.textContent = `Bài ${lessonData.order_index}: ${lessonData.title_zh}`;
+        document.title = `Bài ${lessonData.order_index}: ${lessonData.title_zh} — Minh Ngọc HSK`;
+
+        const lessonRewardXp = typeof lessonData.reward_xp === 'number' ? lessonData.reward_xp : 50;
+        const lessonHeaderXp = document.getElementById('lesson-header-xp');
+        if (lessonHeaderXp) {
+          lessonHeaderXp.textContent = `Hoàn thành bài để nhận +${lessonRewardXp} XP`;
+          lessonHeaderXp.title = `Học xong từ vựng để nhận +10 XP và đạt Quiz ≥ 80% để hoàn thành bài nhận +${lessonRewardXp} XP`;
+        }
+      }
+
+      words = await window.Student.getLessonWords(lessonId);
+
+      if (!words || words.length === 0) {
+        modeVocabContainer.innerHTML = `
+          <div class="card" style="text-align: center; padding: 40px; color: var(--text-muted);">
+            <div style="font-size: 40px; margin-bottom: 12px;">📭</div>
+            <h3 style="margin-bottom: 8px;">Bài học này chưa có từ vựng</h3>
+            <p style="font-size: 14px;">Giáo viên đang cập nhật danh sách từ cho bài học này. Bạn có thể xem Slide bài giảng nếu có!</p>
+          </div>
+        `;
+        lessonWordCounter.textContent = 'Từ 0 / 0';
+      }
+
+      if (classId) {
+        btnBackLink.href = `curriculum.html`;
+      }
+
+      // Chọn chế độ ban đầu
+      if (initialMode === 'flashcard') {
+        switchMode('flashcard');
+      } else if (initialMode === 'quiz') {
+        switchMode('quiz');
+      } else if (initialMode === 'slides') {
+        switchMode('slides');
+      } else if (initialMode === 'assignments' || initialMode === 'review') {
+        switchMode('assignments');
+      } else {
+        switchMode('vocab');
+      }
     }
 
   } catch (err) {
@@ -275,6 +339,10 @@ document.addEventListener('DOMContentLoaded', async function () {
       renderFlashcard();
       if (window.StudyTimer) window.StudyTimer.setActivity(words && words.length > 0 ? 'lesson_flashcard' : null);
     } else if (mode === 'quiz') {
+      if (isPastReviewMode) {
+        switchMode('flashcard');
+        return;
+      }
       tabBtnQuiz.classList.add('active');
       modeQuizContainer.style.display = 'block';
       resetQuizToStart();
@@ -395,6 +463,11 @@ document.addEventListener('DOMContentLoaded', async function () {
   });
 
   async function saveAndCompleteVocabStep() {
+    if (isPastReviewMode) {
+      showAlert('✅ Bạn đã xem lại toàn bộ từ vựng của bài học cũ (chế độ xem lại · 0 XP). Chuyển sang Flashcard để tự ôn thêm nhé!', 'success');
+      setTimeout(() => switchMode('flashcard'), 900);
+      return;
+    }
     btnNextVocab.disabled = true;
     try {
       const targetClassId = await resolveStudentClassId();
@@ -548,6 +621,35 @@ document.addEventListener('DOMContentLoaded', async function () {
 
   async function handleFlashcardSrsAction(srsLevel) {
     if (isSavingFlashcard) return;
+    if (isPastReviewMode) {
+      // Chế độ xem lại giáo trình cũ: ôn tập cục bộ, KHÔNG gọi RPC cộng XP / đổi xếp hạng lớp mới
+      if (currentFcIndex < words.length - 1) {
+        currentFcIndex++;
+        renderFlashcard();
+      } else {
+        modeFlashcardContainer.innerHTML = `
+          <div class="card" style="text-align: center; padding: 36px 24px;">
+            <div style="font-size: 52px; margin-bottom: 10px;">📚</div>
+            <h2 style="font-size: 20px; font-weight: 800; color: var(--text-main); margin-bottom: 8px;">
+              Đã ôn lại xong ${words.length} từ vựng!
+            </h2>
+            <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 20px;">
+              Chế độ xem lại giáo trình lớp cũ không cộng thêm XP và không làm thay đổi tiến độ lớp hiện tại.
+            </p>
+            <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+              <button type="button" id="btn-replay-past-fc" class="btn btn-primary">🔄 Ôn lại vòng nữa</button>
+              <a href="${reviewCurriculumId ? `curriculum.html?review_curriculum_id=${encodeURIComponent(reviewCurriculumId)}` : 'dashboard.html'}" class="btn btn-outline">← Chọn bài khác</a>
+            </div>
+          </div>
+        `;
+        const btnReplay = document.getElementById('btn-replay-past-fc');
+        if (btnReplay) {
+          btnReplay.addEventListener('click', () => location.reload());
+        }
+      }
+      return;
+    }
+
     isSavingFlashcard = true;
     setLessonSrsButtonsDisabled(true);
 
@@ -910,7 +1012,9 @@ document.addEventListener('DOMContentLoaded', async function () {
       if (slidesEmpty) slidesEmpty.style.display = 'none';
       if (slidesContent) slidesContent.style.display = 'none';
 
-      lessonSlides = await window.Student.getLessonSlides(lessonId);
+      lessonSlides = (isPastReviewMode && Array.isArray(pastSlidesPreloaded))
+        ? pastSlidesPreloaded
+        : await window.Student.getLessonSlides(lessonId);
       slidesLoaded = true;
       if (slidesLoading) slidesLoading.style.display = 'none';
 
@@ -1062,6 +1166,95 @@ document.addEventListener('DOMContentLoaded', async function () {
       : (s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
     const headingEl = document.getElementById('lesson-review-heading');
     const subEl = document.getElementById('lesson-review-subtitle');
+
+    if (isPastReviewMode) {
+      if (headingEl) headingEl.textContent = '📋 Bài tập của lớp cũ (chỉ xem lại kết quả)';
+      if (subEl) subEl.textContent = 'Bạn có thể xem lại điểm số và lời nhận xét của cô giáo cho bài học này. Không thể nộp bài mới ở lớp cũ.';
+      if (lessonAssignCounter) lessonAssignCounter.textContent = `${pastReviewAssignments.length} bài tập cũ`;
+
+      if (!lessonAssignmentsList) return;
+      if (pastReviewAssignments.length === 0) {
+        lessonAssignmentsList.innerHTML = `
+          <div style="text-align: center; padding: 32px; color: var(--text-muted); background: var(--bg-subtle); border-radius: var(--radius-sm);">
+            📭 Không có bài tập nào gắn với bài học này ở lớp cũ.
+          </div>
+        `;
+        return;
+      }
+
+      const typeLabelMap = {
+        speaking: '🎙️ Nói / Ghi âm',
+        listening: '🎧 Nghe hiểu',
+        custom: '🧩 Bài tập tự soạn',
+        quiz: '📝 Quiz',
+        vocabulary: '📖 Từ vựng'
+      };
+
+      lessonAssignmentsList.innerHTML = pastReviewAssignments.map((a, idx) => {
+        const sub = a.submission || null;
+        const bestAtt = a.best_custom_attempt || null;
+        const typeTxt = typeLabelMap[a.assignment_type] || '📖 Bài tập';
+        const dueTxt = a.due_date
+          ? (window.DateTimeVN ? window.DateTimeVN.formatDateTime(a.due_date) : a.due_date)
+          : '--';
+        let statusPill = '<span class="badge-status badge-paused">Chưa nộp ở lớp cũ</span>';
+        if (bestAtt) {
+          statusPill = `<span class="badge-status ${bestAtt.is_passed ? 'badge-ongoing' : 'badge-paused'}">${bestAtt.is_passed ? '🟢 Đạt' : '🟡 Đã làm'}: ${Number(bestAtt.score_percent || 0)}/100</span>`;
+        } else if (sub && (sub.status === 'graded' || sub.status === 'completed' || sub.status === 'submitted' || sub.status === 'late')) {
+          const scoreStr = (sub.score !== null && sub.score !== undefined) ? `: ${Number(sub.score)}/100` : '';
+          statusPill = `<span class="badge-status badge-ongoing">✅ ${sub.status === 'graded' ? 'Đã chấm' : 'Đã nộp'}${scoreStr}</span>`;
+        }
+
+        const hasComment = Boolean(sub && sub.teacher_comment && String(sub.teacher_comment).trim());
+        const hasVoice = Boolean(sub && sub.teacher_audio_url && String(sub.teacher_audio_url).trim());
+
+        return `
+          <div class="past-assign-ro-card">
+            <div class="past-assign-ro-top">
+              <span class="badge-status" style="background: var(--primary-light); color: var(--primary);">${esc(typeTxt)}</span>
+              ${statusPill}
+            </div>
+            <div class="past-assign-ro-title">${esc(a.title || 'Bài tập')}</div>
+            <div class="past-assign-ro-meta">
+              <span>⏰ Hạn cũ: ${esc(dueTxt)}</span>
+              <span>🔒 Chỉ xem lại (đã khóa nộp mới)</span>
+            </div>
+            ${(hasComment || hasVoice) ? `
+              <div class="past-assign-ro-feedback">
+                <div style="font-weight: 700; font-size: 13px; color: var(--primary); margin-bottom: 6px;">💬 Lời nhận xét của cô giáo</div>
+                ${hasComment ? `<div style="font-size: 13.5px; color: var(--text-main); white-space: pre-wrap; margin-bottom: ${hasVoice ? '8px' : '0'};">${esc(sub.teacher_comment)}</div>` : ''}
+                ${hasVoice ? `<div class="past-assign-voice-slot" data-idx="${idx}"></div>` : ''}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      if (window.RecordingPlayer && window.Student) {
+        const resolver = (rawPath) => (
+          typeof window.Student.getRecordingPlayUrlStrict === 'function'
+            ? window.Student.getRecordingPlayUrlStrict(rawPath)
+            : window.Student.getRecordingPlayUrl(rawPath)
+        );
+        lessonAssignmentsList.querySelectorAll('.past-assign-voice-slot[data-idx]').forEach(slot => {
+          const idx = parseInt(slot.getAttribute('data-idx'), 10);
+          const item = pastReviewAssignments[idx];
+          const sub = item && item.submission;
+          if (!sub || !sub.teacher_audio_url) return;
+          window.RecordingPlayer.createRecordingPlayer(slot, {
+            trackKey: `past-voice-${item.id}`,
+            scope: 'past-lesson-feedback',
+            rawPath: sub.teacher_audio_url,
+            mimeType: sub.teacher_audio_mime || '',
+            initialDuration: Number(sub.teacher_audio_duration || 0),
+            title: 'Lời nhận xét giọng nói của cô giáo',
+            compact: true,
+            resolveUrl: resolver
+          });
+        });
+      }
+      return;
+    }
 
     try {
       if (lessonAssignCounter) lessonAssignCounter.textContent = 'Đang tải...';
@@ -1384,9 +1577,9 @@ document.addEventListener('DOMContentLoaded', async function () {
     if (micPermissionGuide) micPermissionGuide.style.display = 'none';
 
     if (speakingModalDue) {
-      speakingModalDue.textContent = assign.due_date
-        ? new Date(assign.due_date).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
-        : 'Không giới hạn';
+      speakingModalDue.textContent = window.DateTimeVN
+        ? window.DateTimeVN.formatDateTime(assign.due_date, { fallback: 'Không giới hạn' })
+        : (assign.due_date ? new Date(assign.due_date).toLocaleString('vi-VN') : 'Không giới hạn');
     }
     if (speakingModalXp) {
       speakingModalXp.textContent = `+${assign.reward_xp || 30} XP`;

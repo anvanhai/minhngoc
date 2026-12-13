@@ -426,7 +426,9 @@
     }
 
     if (inputStartDate) {
-      inputStartDate.value = new Date().toISOString().split('T')[0];
+      inputStartDate.value = window.DateTimeVN
+        ? window.DateTimeVN.getTodayVnDateStr()
+        : new Date().toISOString().split('T')[0];
     }
 
     function showAlert(msg, type = 'danger') {
@@ -557,6 +559,9 @@
 
     function formatStartDate(dateStr) {
       if (!dateStr) return 'Chưa rõ';
+      if (window.DateTimeVN && typeof window.DateTimeVN.formatDate === 'function') {
+        return window.DateTimeVN.formatDate(dateStr, { fallback: 'Chưa rõ' });
+      }
       const dt = new Date(dateStr);
       if (Number.isNaN(dt.getTime())) return 'Chưa rõ';
       return dt.toLocaleDateString('vi-VN');
@@ -1106,7 +1111,11 @@
     btnOpenCreateClass.addEventListener('click', function () {
       hideModalAlert();
       formCreateClass.reset();
-      if (inputStartDate) inputStartDate.value = new Date().toISOString().split('T')[0];
+      if (inputStartDate) {
+        inputStartDate.value = window.DateTimeVN
+          ? window.DateTimeVN.getTodayVnDateStr()
+          : new Date().toISOString().split('T')[0];
+      }
       modalCreateClass.classList.add('active');
     });
 

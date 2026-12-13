@@ -1281,6 +1281,42 @@ window.Student = (function () {
     }
   }
 
+  // ===========================================================================
+  // XEM LẠI GIÁO TRÌNH LỚP CŨ (CHẾ ĐỘ CHỈ ĐỌC - KHÔNG CỘNG XP)
+  // ===========================================================================
+  async function getMyPastCurricula() {
+    const db = getDb();
+    if (!db) return [];
+    const { data, error } = await db.rpc('get_my_past_curricula');
+    if (error) {
+      if (error.code === 'PGRST202' || (error.message && error.message.includes('Could not find the function'))) {
+        return [];
+      }
+      throw error;
+    }
+    return (data && Array.isArray(data.items)) ? data.items : [];
+  }
+
+  async function getPastCurriculumLessons(curriculumId) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('get_past_curriculum_lessons', {
+      p_curriculum_id: curriculumId
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function getPastLessonContent(lessonId) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('get_past_lesson_content', {
+      p_lesson_id: lessonId
+    });
+    if (error) throw error;
+    return data;
+  }
+
   return {
     getActiveClass,
     getCurriculumRoadmap,
@@ -1338,6 +1374,10 @@ window.Student = (function () {
     // Thông báo chấm bài
     getMyPendingNotifications,
     markNotificationPopupShown,
-    markNotificationRead
+    markNotificationRead,
+    // Xem lại giáo trình lớp cũ
+    getMyPastCurricula,
+    getPastCurriculumLessons,
+    getPastLessonContent
   };
 })();

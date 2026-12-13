@@ -130,9 +130,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         const className = rec.class ? `${rec.class.name} (${rec.class.level || ''})` : 'Lớp học';
         const assignTitle = rec.assignment ? rec.assignment.title : (rec.lesson ? `Bài ${rec.lesson.order_index}: ${rec.lesson.title_zh}` : 'Bài tập ghi âm');
         const rewardXp = rec.assignment ? (rec.assignment.reward_xp || 30) : 30;
-        const submittedDate = new Date(rec.created_at).toLocaleString('vi-VN', {
-          hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'
-        });
+        const submittedDate = window.DateTimeVN
+          ? window.DateTimeVN.formatDateTime(rec.created_at)
+          : new Date(rec.created_at).toLocaleString('vi-VN');
 
         const isGraded = (rec.status === 'graded');
         const currentScore = (rec.score !== null && rec.score !== undefined) ? rec.score : '';

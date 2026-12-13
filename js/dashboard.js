@@ -35,6 +35,69 @@ document.addEventListener('DOMContentLoaded', async function () {
   const btnStartFlashcard = document.getElementById('btn-start-flashcard');
 
   let currentActiveClassId = null;
+  let cachedPastCurricula = [];
+
+  async function loadDashboardPastCurricula() {
+    const cardEl = document.getElementById('past-curricula-dashboard-card');
+    const listEl = document.getElementById('past-curricula-list-container');
+    if (!cardEl || !listEl || !window.Student || typeof window.Student.getMyPastCurricula !== 'function') {
+      return;
+    }
+
+    try {
+      const items = await window.Student.getMyPastCurricula();
+      cachedPastCurricula = Array.isArray(items) ? items : [];
+
+      if (cachedPastCurricula.length === 0) {
+        cardEl.style.display = 'none';
+        listEl.innerHTML = '';
+        return;
+      }
+
+      cardEl.style.display = 'block';
+      listEl.innerHTML = cachedPastCurricula.map(item => {
+        const title = escapeDashHtml(item.curriculum_title || 'Giáo trình cũ');
+        const level = escapeDashHtml(item.curriculum_level || '');
+        const oldClass = escapeDashHtml(item.old_class_name || '');
+        const total = Number(item.total_lessons || 0);
+        const completed = Number(item.completed_lessons_count || 0);
+        const allowed = Number(item.allowed_lessons_count || 0);
+        const pct = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+        const href = `curriculum.html?review_curriculum_id=${encodeURIComponent(item.curriculum_id)}`;
+
+        return `
+          <div class="past-curr-item">
+            <div class="past-curr-item-main">
+              <div class="past-curr-item-top">
+                ${level ? `<span class="past-curr-level-pill">${level}</span>` : ''}
+                <span class="past-curr-mode-pill">Chế độ xem lại</span>
+              </div>
+              <div class="past-curr-item-title">${title}</div>
+              <div class="past-curr-item-meta">
+                ${oldClass ? `<span>🏫 Lớp cũ: <strong>${oldClass}</strong></span>` : ''}
+                <span>✅ Tiến độ cũ: <strong>${completed}/${total} bài</strong> (${pct}%)</span>
+                <span>📖 Được xem lại: <strong>${allowed} bài</strong></span>
+              </div>
+            </div>
+            <div class="past-curr-item-actions">
+              <a href="${href}" class="btn btn-outline past-curr-open-btn">📚 Xem lại</a>
+            </div>
+          </div>
+        `;
+      }).join('');
+    } catch (err) {
+      console.warn('Không tải được danh sách giáo trình cũ:', err);
+      cardEl.style.display = 'block';
+      listEl.innerHTML = `
+        <div class="alert alert-danger show" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 0;">
+          <span>Không tải được danh sách giáo trình đã học. Vui lòng thử lại.</span>
+          <button type="button" id="btn-retry-past-curricula" class="btn btn-secondary btn-sm">🔄 Thử lại</button>
+        </div>
+      `;
+      const retryBtn = document.getElementById('btn-retry-past-curricula');
+      if (retryBtn) retryBtn.addEventListener('click', loadDashboardPastCurricula);
+    }
+  }
 
   function escapeDashHtml(str) {
     if (str === null || str === undefined) return '';
@@ -417,7 +480,8 @@ document.addEventListener('DOMContentLoaded', async function () {
       assignedBox.style.display = 'none';
       await Promise.all([
         window.Student.initReviewNavAndReminder({ showToast: true }),
-        loadDashboardStudyTime()
+        loadDashboardStudyTime(),
+        loadDashboardPastCurricula()
       ]);
       return;
     }
@@ -617,9 +681,9 @@ document.addEventListener('DOMContentLoaded', async function () {
             }
           }
 
-          const dueFormatted = new Date(a.due_date).toLocaleString('vi-VN', {
-            hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit'
-          });
+          const dueFormatted = window.DateTimeVN
+            ? window.DateTimeVN.formatDateTime(a.due_date, { fallback: 'Không giới hạn' })
+            : (a.due_date ? new Date(a.due_date).toLocaleString('vi-VN') : 'Không giới hạn');
           const isUnreadNotif = Boolean(
             window.StudentNotifications
             && typeof window.StudentNotifications.isAssignmentUnread === 'function'
@@ -942,9 +1006,9 @@ document.addEventListener('DOMContentLoaded', async function () {
 
       if (detailAssignTitle) detailAssignTitle.textContent = assign.title;
       if (detailAssignDue) {
-        detailAssignDue.textContent = new Date(assign.due_date).toLocaleString('vi-VN', {
-          hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'
-        });
+        detailAssignDue.textContent = window.DateTimeVN
+          ? window.DateTimeVN.formatDateTime(assign.due_date, { fallback: 'Không giới hạn' })
+          : (assign.due_date ? new Date(assign.due_date).toLocaleString('vi-VN') : 'Không giới hạn');
       }
       if (detailAssignXp) detailAssignXp.textContent = `+${assign.reward_xp || 30} XP`;
       if (detailAssignDesc) {
@@ -1254,9 +1318,9 @@ document.addEventListener('DOMContentLoaded', async function () {
 
       // Thiết lập thông tin hạn chót & XP
       if (speakingModalDue) {
-        speakingModalDue.textContent = new Date(assign.due_date).toLocaleString('vi-VN', {
-          hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric'
-        });
+        speakingModalDue.textContent = window.DateTimeVN
+          ? window.DateTimeVN.formatDateTime(assign.due_date, { fallback: 'Không giới hạn' })
+          : (assign.due_date ? new Date(assign.due_date).toLocaleString('vi-VN') : 'Không giới hạn');
       }
       if (speakingModalXp) {
         speakingModalXp.textContent = `+${assign.reward_xp || 30} XP`;
@@ -1810,8 +1874,11 @@ document.addEventListener('DOMContentLoaded', async function () {
       console.warn('Không mở được bài từ liên kết thông báo:', deepLinkErr);
     }
 
-    // 5. Lấy thứ hạng thật, XP và chuỗi ngày mới nhất của học sinh trong lớp
-    await refreshDashboardStats(activeClass.id);
+    // 5. Lấy thứ hạng thật, XP và chuỗi ngày mới nhất của học sinh trong lớp + giáo trình đã học
+    await Promise.all([
+      refreshDashboardStats(activeClass.id),
+      loadDashboardPastCurricula()
+    ]);
 
     // Tự động đồng bộ lại khi học viên quay lại từ trang lesson.html / review.html (bfcache hoặc đổi tab)
     window.addEventListener('pageshow', (e) => {
@@ -1858,24 +1925,36 @@ document.addEventListener('DOMContentLoaded', async function () {
             ? '<span class="badge-status badge-ongoing">Đang theo học</span>'
             : '<span class="badge-status badge-completed">Đã hoàn thành</span>';
 
-          const joinedFormatted = h.joined_at ? new Date(h.joined_at).toLocaleDateString('vi-VN') : '--';
-          const completedFormatted = h.completed_at ? new Date(h.completed_at).toLocaleDateString('vi-VN') : 'Hiện tại';
+          const joinedFormatted = h.joined_at
+            ? (window.DateTimeVN ? window.DateTimeVN.formatDate(h.joined_at) : new Date(h.joined_at).toLocaleDateString('vi-VN'))
+            : '--';
+          const completedFormatted = h.completed_at
+            ? (window.DateTimeVN ? window.DateTimeVN.formatDate(h.completed_at) : new Date(h.completed_at).toLocaleDateString('vi-VN'))
+            : 'Hiện tại';
+
+          const matchedPast = !isOngoing
+            ? cachedPastCurricula.find(p => String(p.old_class_id || '') === String(h.class_id || '') || (p.curriculum_title && p.curriculum_title === h.curriculum_title))
+            : null;
+          const reviewLinkHtml = matchedPast
+            ? `<div style="margin-top: 8px;"><a href="curriculum.html?review_curriculum_id=${encodeURIComponent(matchedPast.curriculum_id)}" class="btn btn-outline btn-sm">📚 Xem lại giáo trình này</a></div>`
+            : '';
 
           return `
             <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px;">
               <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
                 <div style="font-weight: 700; color: var(--text-main); font-size: 15px;">
-                  ${h.class_name} (${h.class_level})
+                  ${escapeDashHtml(h.class_name || '')} (${escapeDashHtml(h.class_level || '')})
                 </div>
                 ${badge}
               </div>
               <div style="font-size: 13px; color: var(--primary); font-weight: 600; margin-top: 2px;">
-                📖 ${h.curriculum_title}
+                📖 ${escapeDashHtml(h.curriculum_title || '')}
               </div>
               <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                Thời gian: ${joinedFormatted} - ${completedFormatted}
+                Thời gian: ${escapeDashHtml(joinedFormatted)} - ${escapeDashHtml(completedFormatted)}
               </div>
-              ${h.note ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 4px; font-style: italic;">Ghi chú: ${h.note}</div>` : ''}
+              ${h.note ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 4px; font-style: italic;">Ghi chú: ${escapeDashHtml(h.note)}</div>` : ''}
+              ${reviewLinkHtml}
             </div>
           `;
         }).join('');

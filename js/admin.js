@@ -1865,22 +1865,77 @@ window.Admin = (function () {
   // 8. CHUYỂN CẤP / CHUYỂN LỚP (PROMOTION FLOW: HSK1 -> HSK2)
   // ===========================================================================
 
-  async function promoteOrTransferStudent(studentId, oldClassId, newClassId, note = 'Hoàn thành khóa học, lên cấp mới') {
+  async function promoteOrTransferStudent(
+    studentId,
+    oldClassId,
+    newClassId,
+    note = 'Hoàn thành khóa học, lên cấp mới',
+    allowReview = true
+  ) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
 
-    const { data, error } = await db.rpc('promote_or_transfer_student', {
+    let { data, error } = await db.rpc('promote_or_transfer_student', {
       p_student_id: studentId,
       p_old_class_id: oldClassId,
       p_new_class_id: newClassId,
-      p_note: note
+      p_note: note,
+      p_allow_review: Boolean(allowReview)
     });
+
+    // Tương thích ngược nếu DB chưa chạy Migration 46
+    if (error && (error.code === 'PGRST202' || (error.message && error.message.includes('Could not find the function')))) {
+      const retry = await db.rpc('promote_or_transfer_student', {
+        p_student_id: studentId,
+        p_old_class_id: oldClassId,
+        p_new_class_id: newClassId,
+        p_note: note
+      });
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       console.error('Lỗi chuyển lớp học sinh:', error);
       throw error;
     }
 
+    return data;
+  }
+
+  async function getClassStudentsPastReviewStatus(classId) {
+    const db = getDb();
+    if (!db || !classId) return [];
+    const { data, error } = await db.rpc('get_class_students_past_review_status', {
+      p_class_id: classId
+    });
+    if (error) {
+      if (error.code === 'PGRST202' || (error.message && error.message.includes('Could not find the function'))) {
+        return [];
+      }
+      throw error;
+    }
+    return (data && Array.isArray(data.items)) ? data.items : [];
+  }
+
+  async function setStudentPastReviewAccess(enrollmentId, allowReview) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('set_student_past_review_access', {
+      p_enrollment_id: enrollmentId,
+      p_allow_review: Boolean(allowReview)
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function getClassLessonReviewMatrix(classId) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối');
+    const { data, error } = await db.rpc('get_class_lesson_review_matrix', {
+      p_class_id: classId
+    });
+    if (error) throw error;
     return data;
   }
 
@@ -2753,8 +2808,12 @@ window.Admin = (function () {
     // Mở khóa thủ công
     getClassLessonUnlocks,
     setLessonUnlockForClass,
-    // Chuyển lớp
+    // Chuyển lớp & Quyền xem lại giáo trình cũ
     promoteOrTransferStudent,
+    getClassStudentsPastReviewStatus,
+    setStudentPastReviewAccess,
+    // Ma trận tiến độ bài ôn cuối bài
+    getClassLessonReviewMatrix,
     // Cấu hình Feedback thông báo kết quả
     getFeedbacks,
     createFeedback,

@@ -8,7 +8,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Học Bài — Minh Ngọc HSK</title>
-  <link rel="stylesheet" href="css/style.css?v=8.1">
+  <link rel="stylesheet" href="css/style.css?v=8.4">
   <script>
     (function () {
       try {
@@ -180,6 +180,14 @@
   <!-- Khung nội dung chính -->
   <main class="main-wrapper" style="padding-top: 16px;">
     <div class="lesson-studio-container">
+      <!-- Băng thông báo Chế độ xem lại giáo trình lớp cũ -->
+      <div id="past-lesson-review-banner" class="past-curr-banner" style="display: none;" role="status">
+        <div class="past-curr-banner-title">📚 Giáo trình lớp cũ · Chế độ xem lại</div>
+        <div class="past-curr-banner-desc" id="past-lesson-review-banner-desc">
+          Bạn đang xem lại bài học cũ (không cộng XP, không làm thay đổi tiến độ và bảng xếp hạng lớp hiện tại).
+        </div>
+      </div>
+
       <!-- 5 Tab chuyển chế độ học -->
       <div class="study-mode-tabs">
         <button type="button" class="study-mode-tab active" id="tab-btn-vocab">📖 1. Học Từ</button>
@@ -709,18 +717,19 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.48.0/dist/umd/supabase.min.js"></script>
   <script src="js/config.js"></script>
   <script src="js/db.js"></script>
+  <script src="js/datetime-vn.js?v=1.0"></script>
   <script src="js/auth.js?v=6.4"></script>
   <script src="js/xp.js?v=5.0"></script>
-  <script src="js/student.js?v=9.5"></script>
-  <script src="js/student-notifications.js?v=1.3"></script>
+  <script src="js/student.js?v=9.6"></script>
+  <script src="js/student-notifications.js?v=1.4"></script>
   <script src="js/student-mobile-nav.js?v=1.1"></script>
   <script src="js/recording-player.js?v=1.0"></script>
   <script src="js/study-timer.js?v=1.0"></script>
   <script src="js/feedback-popup.js?v=5.1"></script>
   <script src="js/lesson-review-shared.js?v=1.0"></script>
   <script src="js/custom-assignment-shared.js?v=1.7"></script>
-  <script src="js/student-custom-assignment.js?v=1.7"></script>
-  <script src="js/lesson.js?v=8.4"></script>
+  <script src="js/student-custom-assignment.js?v=1.8"></script>
+  <script src="js/lesson.js?v=8.6"></script>
 </body>
 
 </html>

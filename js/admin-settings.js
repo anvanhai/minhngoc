@@ -674,7 +674,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         roleBadge = '<span class="user-role-badge role-student">🎓 Học sinh</span>';
       }
 
-      const createdDate = u.created_at ? new Date(u.created_at).toLocaleDateString('vi-VN') : '--';
+      const createdDate = u.created_at
+        ? (window.DateTimeVN ? window.DateTimeVN.formatDate(u.created_at) : new Date(u.created_at).toLocaleDateString('vi-VN'))
+        : '--';
 
       return `
         <tr>

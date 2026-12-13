@@ -42,13 +42,19 @@ window.StudentNotifications = (function () {
 
   function formatRelativeTime(isoStr) {
     if (!isoStr) return '';
+    if (window.DateTimeVN && typeof window.DateTimeVN.formatDateTime === 'function') {
+      return window.DateTimeVN.formatDateTime(isoStr, { fallback: '' });
+    }
     const dt = new Date(isoStr);
     if (Number.isNaN(dt.getTime())) return '';
     return dt.toLocaleString('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      hourCycle: 'h23',
       hour: '2-digit',
       minute: '2-digit',
       day: '2-digit',
-      month: '2-digit'
+      month: '2-digit',
+      year: 'numeric'
     });
   }
 
