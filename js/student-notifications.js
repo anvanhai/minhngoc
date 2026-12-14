@@ -26,6 +26,7 @@ window.StudentNotifications = (function () {
   let queuedPendingList = null;
   let lastHiddenAt = 0;
   let unreadAssignmentIds = new Set();
+  let unreadCorrectionsByAssignment = {};
   let modalObserver = null;
   const customCallbacks = {
     onUnreadChange: new Set(),
@@ -72,20 +73,52 @@ window.StudentNotifications = (function () {
     return false;
   }
 
-  function setUnreadIds(ids) {
+  function setUnreadState(ids, corrMap) {
     const next = new Set(Array.isArray(ids) ? ids.map(x => String(x)) : []);
     unreadAssignmentIds = next;
+    if (corrMap && typeof corrMap === 'object' && !Array.isArray(corrMap)) {
+      const normalized = {};
+      Object.keys(corrMap).forEach(k => {
+        const cnt = Number(corrMap[k] || 0);
+        if (cnt > 0 && next.has(String(k))) {
+          normalized[String(k)] = cnt;
+        }
+      });
+      unreadCorrectionsByAssignment = normalized;
+    } else {
+      // Giữ lại các mục còn nằm trong unreadAssignmentIds
+      const pruned = {};
+      Object.keys(unreadCorrectionsByAssignment).forEach(k => {
+        if (next.has(k) && unreadCorrectionsByAssignment[k] > 0) {
+          pruned[k] = unreadCorrectionsByAssignment[k];
+        }
+      });
+      unreadCorrectionsByAssignment = pruned;
+    }
     customCallbacks.onUnreadChange.forEach(fn => {
       try {
-        fn(new Set(unreadAssignmentIds));
+        fn(new Set(unreadAssignmentIds), { ...unreadCorrectionsByAssignment });
       } catch (e) {
         console.warn('Lỗi callback onUnreadChange:', e);
       }
     });
   }
 
+  function setUnreadIds(ids) {
+    setUnreadState(ids, null);
+  }
+
   function getUnreadAssignmentIds() {
     return new Set(unreadAssignmentIds);
+  }
+
+  function getUnreadCorrectionsMap() {
+    return { ...unreadCorrectionsByAssignment };
+  }
+
+  function getUnreadCorrectionsCount(assignmentId) {
+    if (!assignmentId) return 0;
+    return Number(unreadCorrectionsByAssignment[String(assignmentId)] || 0);
   }
 
   function isAssignmentUnread(assignmentId) {
@@ -154,23 +187,37 @@ window.StudentNotifications = (function () {
       }
     }
 
-    if (item.assignment_id && unreadAssignmentIds.has(String(item.assignment_id))) {
+    if (item.assignment_id && (unreadAssignmentIds.has(String(item.assignment_id)) || unreadCorrectionsByAssignment[String(item.assignment_id)])) {
       const next = new Set(unreadAssignmentIds);
       next.delete(String(item.assignment_id));
-      setUnreadIds(Array.from(next));
+      const nextCorr = { ...unreadCorrectionsByAssignment };
+      delete nextCorr[String(item.assignment_id)];
+      setUnreadState(Array.from(next), nextCorr);
     }
 
+    const p = (item && item.payload && typeof item.payload === 'object') ? item.payload : {};
+    const firstChange = (Array.isArray(p.changes) && p.changes.length > 0 && p.changes[0] && typeof p.changes[0] === 'object')
+      ? p.changes[0]
+      : null;
+    const enrichedItem = {
+      ...item,
+      focus_part_id: item.focus_part_id || (firstChange && firstChange.part_id ? String(firstChange.part_id) : null),
+      focus_part_type: item.focus_part_type || (firstChange && firstChange.part_type ? String(firstChange.part_type) : null)
+    };
+
     if (customCallbacks.openTargetHandler) {
-      await customCallbacks.openTargetHandler(item);
+      await customCallbacks.openTargetHandler(enrichedItem);
       return;
     }
 
     // Nếu đang ở trang khác (lesson, review, curriculum...), chuyển về dashboard kèm tham số mở thẳng bài
     const params = new URLSearchParams();
-    if (item.assignment_id) params.set('open_assign', item.assignment_id);
-    if (item.type) params.set('open_notif_type', item.type);
-    if (item.attempt_id) params.set('open_attempt', item.attempt_id);
-    if (item.id) params.set('notif_id', item.id);
+    if (enrichedItem.assignment_id) params.set('open_assign', enrichedItem.assignment_id);
+    if (enrichedItem.type) params.set('open_notif_type', enrichedItem.type);
+    if (enrichedItem.attempt_id) params.set('open_attempt', enrichedItem.attempt_id);
+    if (enrichedItem.id) params.set('notif_id', enrichedItem.id);
+    if (enrichedItem.focus_part_id) params.set('open_focus_part', enrichedItem.focus_part_id);
+    if (enrichedItem.focus_part_type) params.set('open_focus_type', enrichedItem.focus_part_type);
     window.location.href = `dashboard.html?${params.toString()}`;
   }
 
@@ -210,44 +257,100 @@ window.StudentNotifications = (function () {
     const totalPending = Number(resp.total_pending || items.length);
     const remaining = Math.max(0, totalPending - items.length);
 
+    const anyHasCorrections = items.some(it => {
+      const pl = (it && it.payload && typeof it.payload === 'object') ? it.payload : {};
+      return Boolean(pl.has_corrections) || (Array.isArray(pl.changes) && pl.changes.length > 0);
+    });
+
     if (titleEl) {
-      titleEl.textContent = items.length === 1
-        ? '🔔 Cô giáo vừa chấm bài cho bạn!'
-        : `🔔 Bạn có ${totalPending} kết quả bài chấm mới!`;
+      if (items.length === 1) {
+        const singleP = (items[0] && items[0].payload && typeof items[0].payload === 'object') ? items[0].payload : {};
+        const singleCorrCnt = Number(singleP.corrections_count || (Array.isArray(singleP.changes) ? singleP.changes.length : 0));
+        titleEl.textContent = singleCorrCnt > 0
+          ? '✏️ Cô giáo đã chấm và sửa bài cho bạn!'
+          : '🔔 Cô giáo vừa chấm bài cho bạn!';
+      } else {
+        titleEl.textContent = anyHasCorrections
+          ? `✏️ Bạn có ${totalPending} bài chấm & sửa lỗi mới!`
+          : `🔔 Bạn có ${totalPending} kết quả bài chấm mới!`;
+      }
     }
     if (subEl) {
-      subEl.textContent = 'Bấm "Xem kết quả" để mở thẳng điểm số và lời nhận xét của cô giáo.';
+      subEl.textContent = anyHasCorrections
+        ? 'Bấm "Xem chi tiết" để nhảy thẳng tới phần cô đã sửa và ghi chú.'
+        : 'Bấm "Xem kết quả" để mở thẳng điểm số và lời nhận xét của cô giáo.';
     }
 
     bodyEl.innerHTML = items.map(item => {
       const p = (item && item.payload && typeof item.payload === 'object') ? item.payload : {};
       const isRecording = item.type === 'recording_graded';
       const isRegrade = Boolean(p.is_regrade);
-      const kindLabel = isRecording
-        ? (isRegrade ? '🎙️ Cập nhật chấm bài ghi âm' : '🎙️ Đã chấm bài ghi âm')
-        : (isRegrade ? '🧩 Cập nhật chấm bài tự soạn' : '🧩 Đã chấm bài tự soạn');
+      const changes = Array.isArray(p.changes) ? p.changes.filter(c => c && typeof c === 'object') : [];
+      const corrCount = Number(p.corrections_count || changes.length || 0);
+      const hasCorrections = Boolean(p.has_corrections) || corrCount > 0;
+      const kindLabel = hasCorrections
+        ? `${isRecording ? '🎙️' : '🧩'} Cô đã sửa ${corrCount} phần`
+        : (isRecording
+          ? (isRegrade ? '🎙️ Cập nhật chấm bài ghi âm' : '🎙️ Đã chấm bài ghi âm')
+          : (isRegrade ? '🧩 Cập nhật chấm bài tự soạn' : '🧩 Đã chấm bài tự soạn'));
       const assignTitle = p.assignment_title || item.title || 'Bài tập';
       const scoreVal = (p.score !== undefined && p.score !== null) ? Number(p.score) : null;
+      const oldScoreVal = (p.old_score !== undefined && p.old_score !== null) ? Number(p.old_score) : null;
       const hasVoice = Boolean(p.has_voice_feedback);
       const hasText = Boolean(p.has_text_comment);
       const timeLabel = formatRelativeTime(item.created_at);
 
+      const shownChanges = changes.slice(0, 5);
+      const extraChangesCount = Math.max(0, Math.max(changes.length, corrCount) - shownChanges.length);
+
+      const scorePillHtml = (scoreVal !== null && !Number.isNaN(scoreVal))
+        ? ((oldScoreVal !== null && !Number.isNaN(oldScoreVal) && oldScoreVal !== scoreVal)
+          ? `<span class="notif-popup-score-pill">Điểm: ${oldScoreVal} → ${scoreVal}/100</span>`
+          : `<span class="notif-popup-score-pill">Điểm: ${scoreVal}/100</span>`)
+        : '';
+
+      const changesListHtml = shownChanges.length > 0 ? `
+        <div class="notif-corr-list">
+          ${shownChanges.map(ch => {
+            const label = ch.part_label || 'Phần bài làm';
+            const hasPtsDiff = ch.old_points !== null && ch.old_points !== undefined && ch.new_points !== null && ch.new_points !== undefined;
+            const ptsText = hasPtsDiff
+              ? `${ch.old_points} → ${ch.new_points}${ch.max_points ? '/' + ch.max_points + 'đ' : 'đ'}`
+              : '';
+            const noteText = (typeof ch.note_preview === 'string' && ch.note_preview.trim())
+              ? ch.note_preview.trim()
+              : (ch.change_type === 'voice_note_added' ? 'Đã thêm nhận xét giọng nói' : '');
+            return `
+              <div class="notif-corr-row">
+                <div class="notif-corr-row-head">
+                  <span class="notif-corr-part-label">✏️ ${escapeHtml(label)}</span>
+                  ${ptsText ? `<span class="notif-corr-pts-pill">${escapeHtml(ptsText)}</span>` : ''}
+                </div>
+                ${noteText ? `<div class="notif-corr-note-preview">${escapeHtml(noteText)}</div>` : ''}
+              </div>
+            `;
+          }).join('')}
+          ${extraChangesCount > 0 ? `<div class="notif-corr-more">và ${extraChangesCount} phần khác</div>` : ''}
+        </div>
+      ` : '';
+
       return `
-        <div class="notif-popup-item" data-notif-id="${escapeHtml(item.id)}">
+        <div class="notif-popup-item${hasCorrections ? ' is-corrections' : ''}" data-notif-id="${escapeHtml(item.id)}">
           <div class="notif-popup-item-top">
             <span class="notif-popup-item-kind">${escapeHtml(kindLabel)}</span>
             ${timeLabel ? `<span class="notif-popup-item-time">${escapeHtml(timeLabel)}</span>` : ''}
           </div>
-          <div class="notif-popup-item-title">${escapeHtml(assignTitle)}</div>
+          <div class="notif-popup-item-title">${escapeHtml(hasCorrections ? `Cô đã chấm và sửa ${corrCount} phần trong bài "${assignTitle}"` : assignTitle)}</div>
           <div class="notif-popup-item-meta">
-            ${scoreVal !== null && !Number.isNaN(scoreVal) ? `<span class="notif-popup-score-pill">Điểm: ${scoreVal}/100</span>` : ''}
+            ${scorePillHtml}
             ${hasVoice ? '<span>🎙️ Có nhận xét giọng nói</span>' : ''}
-            ${hasText ? '<span>💬 Có nhận xét chữ</span>' : ''}
-            ${(!hasVoice && !hasText && item.body) ? `<span>${escapeHtml(item.body)}</span>` : ''}
+            ${hasText && shownChanges.length === 0 ? '<span>💬 Có nhận xét chữ</span>' : ''}
+            ${(!hasVoice && !hasText && shownChanges.length === 0 && item.body) ? `<span>${escapeHtml(item.body)}</span>` : ''}
           </div>
+          ${changesListHtml}
           <div class="notif-popup-item-actions">
             <button type="button" class="btn btn-primary notif-popup-btn-view" data-notif-view-id="${escapeHtml(item.id)}">
-              Xem kết quả
+              ${hasCorrections ? 'Xem chi tiết' : 'Xem kết quả'}
             </button>
           </div>
         </div>
@@ -639,7 +742,7 @@ window.StudentNotifications = (function () {
       const resp = await window.Student.getMyPendingNotifications(MAX_POPUP_ITEMS);
       if (!resp || resp.unavailable) return resp;
 
-      setUnreadIds(resp.unread_assignment_ids || []);
+      setUnreadState(resp.unread_assignment_ids || [], resp.unread_corrections_by_assignment || {});
 
       if (showPopup && Array.isArray(resp.items) && resp.items.length > 0) {
         renderAndShowPopup(resp);
@@ -655,10 +758,12 @@ window.StudentNotifications = (function () {
 
   async function markAssignmentRead(assignmentId) {
     if (!assignmentId) return;
-    if (unreadAssignmentIds.has(String(assignmentId))) {
+    if (unreadAssignmentIds.has(String(assignmentId)) || unreadCorrectionsByAssignment[String(assignmentId)]) {
       const next = new Set(unreadAssignmentIds);
       next.delete(String(assignmentId));
-      setUnreadIds(Array.from(next));
+      const nextCorr = { ...unreadCorrectionsByAssignment };
+      delete nextCorr[String(assignmentId)];
+      setUnreadState(Array.from(next), nextCorr);
     }
     if (window.Student && typeof window.Student.markNotificationRead === 'function') {
       try {
@@ -751,6 +856,8 @@ window.StudentNotifications = (function () {
     classifyPendingAssignments,
     markAssignmentRead,
     getUnreadAssignmentIds,
+    getUnreadCorrectionsMap,
+    getUnreadCorrectionsCount,
     isAssignmentUnread,
     onUnreadChange,
     setOpenTargetHandler

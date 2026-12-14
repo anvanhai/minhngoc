@@ -689,13 +689,18 @@ document.addEventListener('DOMContentLoaded', async function () {
             && typeof window.StudentNotifications.isAssignmentUnread === 'function'
             && window.StudentNotifications.isAssignmentUnread(a.id)
           );
+          const unreadCorrCount = (
+            window.StudentNotifications
+            && typeof window.StudentNotifications.getUnreadCorrectionsCount === 'function'
+          ) ? window.StudentNotifications.getUnreadCorrectionsCount(a.id) : 0;
 
           return `
             <div class="assignment-card-item stu-mob-assign-card" data-id="${a.id}" data-type="${type}" style="background: var(--bg-card); border: 1.5px solid var(--border-color); border-radius: var(--radius-sm); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s;">
               <div class="stu-mob-assign-main" style="flex: 1 1 220px; min-width: 0;">
                 <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap;">
                   ${typeBadge}
-                  <span class="badge-notif-new" data-notif-new-for="${esc(a.id)}" style="${isUnreadNotif ? 'display: inline-flex;' : 'display: none;'}">Mới</span>
+                  <span class="badge-corr-count" data-corr-badge-for="${esc(a.id)}" style="${unreadCorrCount > 0 ? 'display: inline-flex;' : 'display: none;'}">${unreadCorrCount > 0 ? `✏️ ${unreadCorrCount} phần được sửa` : ''}</span>
+                  <span class="badge-notif-new" data-notif-new-for="${esc(a.id)}" style="${(isUnreadNotif && unreadCorrCount === 0) ? 'display: inline-flex;' : 'display: none;'}">Mới</span>
                   <span style="font-weight: 700; font-size: 15px; color: var(--text-main); overflow-wrap: anywhere;">${esc(a.title)}</span>
                 </div>
                 <div style="font-size: 13px; color: var(--text-muted); display: flex; gap: 10px; flex-wrap: wrap;">
@@ -1308,7 +1313,7 @@ document.addEventListener('DOMContentLoaded', async function () {
       });
     }
 
-    async function openSpeakingModal(assign) {
+    async function openSpeakingModal(assign, focusOpts = {}) {
       currentSpeakingAssign = assign;
       speakingModalTitle.textContent = `🎙️ ${assign.title}`;
       speakingModalDesc.textContent = assign.description || 'Đọc to rõ ràng câu/đoạn tiếng Trung bên dưới và nộp bản ghi âm để cô giáo chấm điểm.';
@@ -1380,15 +1385,20 @@ document.addEventListener('DOMContentLoaded', async function () {
         speakingPrevSubmissionInfo.innerHTML = `
           <div style="font-weight: 700; color: var(--text-main); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
             <span>📌 Bài nộp ghi âm của bạn:</span>
-            ${scoreBadge}
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span id="dash-speaking-score-diff-slot"></span>
+              ${scoreBadge}
+            </div>
           </div>
           ${isGraded ? `<div style="font-size: 13px; color: #16a34a; font-weight: 700; margin-bottom: 6px;">⚡ Điểm thưởng đạt được: +${Math.round((scoreVal / 100) * (assign.reward_xp || 30))} XP</div>` : ''}
+          <div id="dash-speaking-corr-filter-slot"></div>
 
           <!-- Khối Lời nhận xét của cô giáo: luôn hiện khi đã chấm hoặc có ít nhất nhận xét chữ / giọng nói -->
           ${showFeedbackBox ? `
-            <div style="margin: 10px 0; background: rgba(59, 130, 246, 0.08); border: 1.5px solid rgba(59, 130, 246, 0.35); border-radius: var(--radius-sm); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
-              <div style="font-weight: 800; color: var(--text-main); font-size: 13.5px; display: flex; align-items: center; gap: 6px;">
-                🎙️ Lời nhận xét của cô giáo
+            <div id="dash-speaking-overall-box" data-corr-part="overall" data-has-correction="0" style="margin: 10px 0; background: rgba(59, 130, 246, 0.08); border: 1.5px solid rgba(59, 130, 246, 0.35); border-radius: var(--radius-sm); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
+              <div style="font-weight: 800; color: var(--text-main); font-size: 13.5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span>🎙️ Lời nhận xét của cô giáo</span>
+                <span id="dash-speaking-overall-corr-badge"></span>
               </div>
               ${hasVoiceFeedback ? `<div class="rec-player-slot" id="dash-teacher-voice-slot"></div>` : ''}
               ${hasTextFeedback ? `
@@ -1417,7 +1427,7 @@ document.addEventListener('DOMContentLoaded', async function () {
           </div>
         `;
 
-        // Tải danh sách takes từ database
+        // Tải danh sách takes & nhật ký phần cô sửa từ database
         const resolveStudentStrict = (rawPath) => (
           window.Student && typeof window.Student.getRecordingPlayUrlStrict === 'function'
             ? window.Student.getRecordingPlayUrlStrict(rawPath)
@@ -1428,37 +1438,116 @@ document.addEventListener('DOMContentLoaded', async function () {
           const takesContainer = speakingPrevSubmissionInfo.querySelector('#prev-submitted-takes-list');
           if (!takesContainer) return;
           try {
-            let takes = await window.Student.getSubmissionRecordings(sub.recording_id || sub.id);
+            const targetSubId = sub.recording_id || sub.id;
+            const [rawTakes, corrData] = await Promise.all([
+              window.Student.getSubmissionRecordings(targetSubId),
+              (isGraded && window.Student && typeof window.Student.getRecordingSubmissionCorrections === 'function')
+                ? window.Student.getRecordingSubmissionCorrections(targetSubId)
+                : Promise.resolve({ corrections_count: 0, overall: null, takes: {} })
+            ]);
+            let takes = rawTakes;
             if ((!takes || takes.length === 0) && sub.audio_url) {
               takes = [{ id: 'default', position: 1, storage_path: sub.audio_url, duration_seconds: 0 }];
             }
+
+            // Đánh dấu phần nhận xét chung / điểm tổng nếu cô có sửa
+            const overallCorr = (corrData && corrData.overall && corrData.overall.has_correction) ? corrData.overall : null;
+            const overallBox = speakingPrevSubmissionInfo.querySelector('#dash-speaking-overall-box');
+            const overallBadgeSlot = speakingPrevSubmissionInfo.querySelector('#dash-speaking-overall-corr-badge');
+            const scoreDiffSlot = speakingPrevSubmissionInfo.querySelector('#dash-speaking-score-diff-slot');
+            if (overallCorr) {
+              if (overallBox) {
+                overallBox.classList.add('corr-item-highlight');
+                overallBox.setAttribute('data-has-correction', '1');
+              }
+              if (overallBadgeSlot) {
+                overallBadgeSlot.innerHTML = `<span class="corr-badge-pill">✏️ Cô đã sửa</span>${overallCorr.voice_changed ? ' <span class="corr-badge-voice">🎙️ Có giọng nói mới</span>' : ''}`;
+              }
+              if (scoreDiffSlot && overallCorr.score_changed && overallCorr.old_score !== null && overallCorr.new_score !== null) {
+                scoreDiffSlot.innerHTML = `<span class="corr-score-diff">${overallCorr.old_score} → ${overallCorr.new_score}/100</span>`;
+              }
+            }
+
             if (!takes || takes.length === 0) {
               takesContainer.innerHTML = '<div style="font-size: 12px; color: var(--text-muted);">Chưa có tệp bản ghi.</div>';
-              return;
-            }
-            takesContainer.innerHTML = takes.map((t, idx) => `
-              <div style="display: flex; flex-direction: column; gap: 6px; background: var(--bg-subtle); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <strong style="font-size: 13px;">🎙️ Bản ghi ${t.position || idx + 1}</strong>
-                  ${t.duration_seconds > 0 ? `<span style="font-size: 11px; color: var(--text-muted);">(${formatDuration(t.duration_seconds)})</span>` : ''}
-                </div>
-                <div class="rec-player-slot" data-rp-key="student_dash:take:${assign.id}:${t.id || idx}" data-url="${t.storage_path}" data-mime="${t.mime_type || ''}" data-dur="${t.duration_seconds || 0}"></div>
-              </div>
-            `).join('');
+            } else {
+              const takesCorrMap = (corrData && corrData.takes) ? corrData.takes : {};
+              takesContainer.innerHTML = takes.map((t, idx) => {
+                const tCorr = (t.id && takesCorrMap[t.id]) ? takesCorrMap[t.id] : null;
+                const hasTakeCorr = Boolean(tCorr && tCorr.has_correction);
+                const takeNote = String((t.teacher_note || (tCorr && tCorr.note) || '')).trim();
+                return `
+                  <div class="corr-speaking-take-card${hasTakeCorr ? ' corr-item-highlight' : ''}" data-corr-part="${escDash(t.id || '')}" data-has-correction="${hasTakeCorr ? '1' : '0'}" style="display: flex; flex-direction: column; gap: 6px; background: var(--bg-subtle); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                      <strong style="font-size: 13px;">🎙️ Bản ghi ${t.position || idx + 1}</strong>
+                      ${t.duration_seconds > 0 ? `<span style="font-size: 11px; color: var(--text-muted);">(${formatDuration(t.duration_seconds)})</span>` : ''}
+                      ${hasTakeCorr ? '<span class="corr-badge-pill">✏️ Cô đã sửa</span>' : ''}
+                    </div>
+                    <div class="rec-player-slot" data-rp-key="student_dash:take:${assign.id}:${t.id || idx}" data-url="${t.storage_path}" data-mime="${t.mime_type || ''}" data-dur="${t.duration_seconds || 0}"></div>
+                    ${takeNote ? `<div class="corr-teacher-note-box"><span class="corr-teacher-note-label">✏️ Cô ghi:</span> <span class="corr-teacher-note-text">${escDash(takeNote)}</span></div>` : ''}
+                  </div>
+                `;
+              }).join('');
 
-            takesContainer.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
-              if (!window.RecordingPlayer) return;
-              window.RecordingPlayer.createRecordingPlayer(slot, {
-                trackKey: slot.dataset.rpKey,
-                scope: 'student-speaking',
-                rawPath: slot.dataset.url,
-                mimeType: slot.dataset.mime || '',
-                initialDuration: parseFloat(slot.dataset.dur || '0') || 0,
-                resolveUrl: resolveStudentStrict
+              takesContainer.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
+                if (!window.RecordingPlayer) return;
+                window.RecordingPlayer.createRecordingPlayer(slot, {
+                  trackKey: slot.dataset.rpKey,
+                  scope: 'student-speaking',
+                  rawPath: slot.dataset.url,
+                  mimeType: slot.dataset.mime || '',
+                  initialDuration: parseFloat(slot.dataset.dur || '0') || 0,
+                  resolveUrl: resolveStudentStrict
+                });
               });
-            });
+            }
+
+            // Bộ lọc "Chỉ xem phần cô sửa" nếu bài ghi âm có phần được sửa
+            const corrCount = Number((corrData && corrData.corrections_count) || 0);
+            const filterSlot = speakingPrevSubmissionInfo.querySelector('#dash-speaking-corr-filter-slot');
+            if (filterSlot && corrCount > 0) {
+              filterSlot.innerHTML = `
+                <div class="corr-filter-bar" role="group" aria-label="Lọc phần cô đã sửa">
+                  <button type="button" class="corr-filter-btn is-active" data-rec-corr-filter="all" aria-pressed="true">Xem tất cả</button>
+                  <button type="button" class="corr-filter-btn" data-rec-corr-filter="corrected" aria-pressed="false">✏️ Chỉ xem phần cô sửa (${corrCount})</button>
+                </div>
+              `;
+              const fBtns = filterSlot.querySelectorAll('[data-rec-corr-filter]');
+              fBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                  const mode = btn.getAttribute('data-rec-corr-filter');
+                  fBtns.forEach(b => {
+                    const active = b === btn;
+                    b.classList.toggle('is-active', active);
+                    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+                  });
+                  speakingPrevSubmissionInfo.querySelectorAll('[data-corr-part]').forEach(partEl => {
+                    const isC = partEl.getAttribute('data-has-correction') === '1';
+                    partEl.style.display = (mode === 'corrected' && !isC) ? 'none' : '';
+                  });
+                });
+              });
+            }
+
+            // Tự cuộn tới đúng phần cô vừa sửa nếu mở từ popup thông báo
+            const fPart = focusOpts && focusOpts.focusPartId ? String(focusOpts.focusPartId) : '';
+            const fType = focusOpts && focusOpts.focusPartType ? String(focusOpts.focusPartType) : '';
+            if (fPart || fType === 'overall') {
+              const targetKey = (fType === 'overall') ? 'overall' : fPart;
+              const targetEl = speakingPrevSubmissionInfo.querySelector(`[data-corr-part="${CSS && CSS.escape ? CSS.escape(targetKey) : targetKey}"]`)
+                || speakingPrevSubmissionInfo.querySelector('.corr-item-highlight');
+              if (targetEl) {
+                setTimeout(() => {
+                  try {
+                    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    targetEl.classList.add('corr-focus-pulse');
+                    setTimeout(() => targetEl.classList.remove('corr-focus-pulse'), 2800);
+                  } catch (_) {}
+                }, 140);
+              }
+            }
           } catch (e) {
-            takesContainer.innerHTML = `<div style="font-size: 12px; color: var(--danger);">Không thể nạp danh sách bản ghi: ${e.message || e}</div>`;
+            takesContainer.innerHTML = `<div style="font-size: 12px; color: var(--danger);">Không thể nạp danh sách bản ghi: ${escDash(e && e.message ? e.message : String(e || 'Lỗi'))}</div>`;
           }
         })();
 
@@ -1787,6 +1876,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         if (item.type === 'custom_graded' && window.StudentCustomAssignment) {
           await window.StudentCustomAssignment.openAssignmentModal(item.assignment_id, {
             attemptId: item.attempt_id || null,
+            focusPartId: item.focus_part_id || null,
             onSubmitted: async () => {
               await loadDashboardAssignments();
               await refreshDashboardStats(activeClass.id);
@@ -1801,6 +1891,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         if (window.StudentCustomAssignment) {
           await window.StudentCustomAssignment.openAssignmentModal(assign.id, {
             attemptId: item.attempt_id || null,
+            focusPartId: item.focus_part_id || null,
             onSubmitted: async () => {
               await loadDashboardAssignments();
               await refreshDashboardStats(activeClass.id);
@@ -1808,7 +1899,10 @@ document.addEventListener('DOMContentLoaded', async function () {
           });
         }
       } else if (type === 'speaking' || item.type === 'recording_graded') {
-        await openSpeakingModal(assign);
+        await openSpeakingModal(assign, {
+          focusPartId: item.focus_part_id || null,
+          focusPartType: item.focus_part_type || null
+        });
       } else if (type === 'listening') {
         openListeningModal(assign);
       } else if (type === 'vocabulary' && assign.lesson_id && activeClass && activeClass.id) {
@@ -1820,15 +1914,30 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     if (window.StudentNotifications) {
       let lastUnreadKey = Array.from(window.StudentNotifications.getUnreadAssignmentIds()).sort().join(',');
-      const syncBadgesOnCards = (unreadSet) => {
+      const syncBadgesOnCards = (unreadSet, corrMap) => {
+        const activeCorrMap = corrMap || (typeof window.StudentNotifications.getUnreadCorrectionsMap === 'function'
+          ? window.StudentNotifications.getUnreadCorrectionsMap()
+          : {});
+        document.querySelectorAll('.badge-corr-count[data-corr-badge-for]').forEach(badge => {
+          const aid = badge.getAttribute('data-corr-badge-for');
+          const cnt = Number(activeCorrMap[aid] || 0);
+          if (cnt > 0) {
+            badge.textContent = `✏️ ${cnt} phần được sửa`;
+            badge.style.display = 'inline-flex';
+          } else {
+            badge.textContent = '';
+            badge.style.display = 'none';
+          }
+        });
         document.querySelectorAll('.badge-notif-new[data-notif-new-for]').forEach(badge => {
           const aid = badge.getAttribute('data-notif-new-for');
-          badge.style.display = (unreadSet && unreadSet.has(aid)) ? 'inline-flex' : 'none';
+          const cnt = Number(activeCorrMap[aid] || 0);
+          badge.style.display = (unreadSet && unreadSet.has(aid) && cnt === 0) ? 'inline-flex' : 'none';
         });
       };
 
-      window.StudentNotifications.onUnreadChange((unreadSet) => {
-        syncBadgesOnCards(unreadSet);
+      window.StudentNotifications.onUnreadChange((unreadSet, corrMap) => {
+        syncBadgesOnCards(unreadSet, corrMap);
         const nextKey = unreadSet ? Array.from(unreadSet).sort().join(',') : '';
         if (nextKey !== lastUnreadKey) {
           lastUnreadKey = nextKey;
@@ -1839,11 +1948,16 @@ document.addEventListener('DOMContentLoaded', async function () {
       });
 
       window.StudentNotifications.setOpenTargetHandler(openAssignmentFromNotification);
-      syncBadgesOnCards(window.StudentNotifications.getUnreadAssignmentIds());
+      syncBadgesOnCards(
+        window.StudentNotifications.getUnreadAssignmentIds(),
+        typeof window.StudentNotifications.getUnreadCorrectionsMap === 'function'
+          ? window.StudentNotifications.getUnreadCorrectionsMap()
+          : {}
+      );
       void window.StudentNotifications.checkNow({ showPopup: true });
     }
 
-    // Nếu được điều hướng từ trang khác bằng nút "Xem kết quả" trong popup
+    // Nếu được điều hướng từ trang khác bằng nút "Xem kết quả" / "Xem chi tiết" trong popup
     try {
       const qParams = new URLSearchParams(window.location.search);
       const urlAssignId = qParams.get('open_assign');
@@ -1851,11 +1965,15 @@ document.addEventListener('DOMContentLoaded', async function () {
         const urlNotifType = qParams.get('open_notif_type') || '';
         const urlAttemptId = qParams.get('open_attempt') || null;
         const urlNotifId = qParams.get('notif_id') || null;
+        const urlFocusPart = qParams.get('open_focus_part') || null;
+        const urlFocusType = qParams.get('open_focus_type') || null;
 
         qParams.delete('open_assign');
         qParams.delete('open_notif_type');
         qParams.delete('open_attempt');
         qParams.delete('notif_id');
+        qParams.delete('open_focus_part');
+        qParams.delete('open_focus_type');
         const nextQuery = qParams.toString();
         const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`;
         window.history.replaceState({}, document.title, nextUrl);
@@ -1867,7 +1985,9 @@ document.addEventListener('DOMContentLoaded', async function () {
           id: urlNotifId,
           assignment_id: urlAssignId,
           type: urlNotifType,
-          attempt_id: urlAttemptId
+          attempt_id: urlAttemptId,
+          focus_part_id: urlFocusPart,
+          focus_part_type: urlFocusType
         });
       }
     } catch (deepLinkErr) {

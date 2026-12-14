@@ -1257,17 +1257,47 @@ window.Student = (function () {
       });
       if (error) throw error;
       const payload = (data && typeof data === 'object') ? data : {};
+      const corrMap = (payload.unread_corrections_by_assignment && typeof payload.unread_corrections_by_assignment === 'object' && !Array.isArray(payload.unread_corrections_by_assignment))
+        ? payload.unread_corrections_by_assignment
+        : {};
       return {
         items: Array.isArray(payload.items) ? payload.items : [],
         total_pending: Number(payload.total_pending || 0),
         total_unread: Number(payload.total_unread || 0),
-        unread_assignment_ids: Array.isArray(payload.unread_assignment_ids) ? payload.unread_assignment_ids : []
+        unread_assignment_ids: Array.isArray(payload.unread_assignment_ids) ? payload.unread_assignment_ids : [],
+        unread_corrections_by_assignment: corrMap
       };
     } catch (err) {
       if (isMissingNotifRpcError(err)) {
-        return { items: [], total_pending: 0, total_unread: 0, unread_assignment_ids: [], unavailable: true };
+        return { items: [], total_pending: 0, total_unread: 0, unread_assignment_ids: [], unread_corrections_by_assignment: {}, unavailable: true };
       }
       throw err;
+    }
+  }
+
+  async function getRecordingSubmissionCorrections(submissionId) {
+    const empty = { submission_id: submissionId || null, corrections_count: 0, overall: null, takes: {} };
+    const db = getDb();
+    if (!db || !submissionId) return empty;
+    try {
+      const { data, error } = await db.rpc('get_recording_submission_corrections', {
+        p_submission_id: submissionId
+      });
+      if (error) {
+        if (isMissingNotifRpcError(error)) return empty;
+        throw error;
+      }
+      if (!data || typeof data !== 'object') return empty;
+      return {
+        submission_id: data.submission_id || submissionId,
+        corrections_count: Number(data.corrections_count || 0),
+        overall: (data.overall && typeof data.overall === 'object') ? data.overall : null,
+        takes: (data.takes && typeof data.takes === 'object' && !Array.isArray(data.takes)) ? data.takes : {}
+      };
+    } catch (err) {
+      if (isMissingNotifRpcError(err)) return empty;
+      console.warn('Chưa tải được chi tiết phần cô sửa của bài ghi âm:', err);
+      return empty;
     }
   }
 
@@ -1397,6 +1427,7 @@ window.Student = (function () {
     getMyPendingNotifications,
     markNotificationPopupShown,
     markNotificationRead,
+    getRecordingSubmissionCorrections,
     // Xem lại giáo trình lớp cũ
     getMyPastCurricula,
     getPastCurriculumLessons,

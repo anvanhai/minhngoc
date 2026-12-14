@@ -1945,13 +1945,17 @@ window.StudentCustomAssignment = (function () {
   // ---------------------------------------------------------------------------
   // MÀN HÌNH KẾT QUẢ & ÔN LẠI CÂU SAI
   // ---------------------------------------------------------------------------
-  function renderResultScreen(container, resultData, { isPreview = false, onRetry = null, onRetryPreview = null, onExit = null } = {}) {
+  function renderResultScreen(container, resultData, { isPreview = false, onRetry = null, onRetryPreview = null, onExit = null, focusPartId = null } = {}) {
     const shared = S();
     clearActiveTimer();
     const att = resultData.attempt || {};
     const items = Array.isArray(resultData.items) ? resultData.items : [];
     const wrongItems = items.filter(it => it.is_correct === false);
     const correctCnt = items.filter(it => it.is_correct === true).length;
+    const correctedItems = items.filter(it => it && it.correction && it.correction.has_correction);
+    const correctionsCount = !isPreview
+      ? Number(resultData.corrections_count || correctedItems.length || 0)
+      : 0;
 
     let heroIcon = '🎉';
     let heroTitle = att.is_passed ? 'Chúc mừng! Bạn đã đạt bài tập' : 'Đã nộp bài tập';
@@ -1996,13 +2000,40 @@ window.StudentCustomAssignment = (function () {
           ` : ''}
         </div>
 
-        <div style="display: flex; flex-direction: column; gap: 10px;">
+        ${correctionsCount > 0 ? `
+          <div class="corr-filter-bar" role="group" aria-label="Lọc phần cô đã sửa">
+            <button type="button" class="corr-filter-btn is-active" data-corr-filter="all" aria-pressed="true">
+              Xem tất cả (${items.length})
+            </button>
+            <button type="button" class="corr-filter-btn" data-corr-filter="corrected" aria-pressed="false">
+              ✏️ Chỉ xem phần cô sửa (${correctionsCount})
+            </button>
+          </div>
+        ` : ''}
+
+        <div class="ca-result-items-list" style="display: flex; flex-direction: column; gap: 10px;">
           ${items.map((it, itemIdx) => {
             const tMeta = shared.QUESTION_TYPES[it.question_type] || { icon: '❓', shortLabel: it.question_type };
             const isDict = it.question_type === 'dictation';
             const accPct = (it.detail && it.detail.accuracy_percent !== undefined && it.detail.accuracy_percent !== null)
               ? Number(it.detail.accuracy_percent)
               : null;
+
+            const corr = (!isPreview && it.correction && typeof it.correction === 'object') ? it.correction : null;
+            const hasCorr = Boolean(corr && corr.has_correction);
+            const hasPtsDiff = Boolean(hasCorr && corr.points_changed && corr.old_points !== null && corr.old_points !== undefined && corr.new_points !== null && corr.new_points !== undefined);
+            const ptsDiffHtml = hasPtsDiff
+              ? `<span class="corr-score-diff" aria-label="Điểm sửa từ ${corr.old_points} thành ${corr.new_points} trên ${it.points}">${corr.old_points} → ${corr.new_points}/${it.points}đ</span>`
+              : '';
+            const corrBadgeHtml = hasCorr
+              ? `<span class="corr-badge-pill">✏️ Cô đã sửa</span>`
+              : '';
+            const cleanTeacherNote = shared.safeStr(it.teacher_feedback || (corr && corr.note) || '', '').trim();
+            const teacherNoteHtml = cleanTeacherNote
+              ? (hasCorr
+                ? `<div class="corr-teacher-note-box"><span class="corr-teacher-note-label">✏️ Cô ghi:</span> <span class="corr-teacher-note-text">${shared.escapeHtml(cleanTeacherNote)}</span></div>`
+                : `<div style="font-size: 12.5px; color: var(--primary); margin-top: 6px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(cleanTeacherNote)}</div>`)
+              : '';
 
             let stBadge = '<span class="import-badge-pill is-warn">⏳ Chờ chấm</span>';
             if (it.is_correct === true) {
@@ -2021,9 +2052,13 @@ window.StudentCustomAssignment = (function () {
               const variants = (ans && Array.isArray(ans.accepted_variants)) ? ans.accepted_variants.filter(Boolean) : [];
 
               return `
-                <div style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
+                <div class="ca-result-item-card${hasCorr ? ' corr-item-highlight' : ''}" id="ca-res-part-${shared.escapeHtml(it.question_id)}" data-question-id="${shared.escapeHtml(it.question_id)}" data-has-correction="${hasCorr ? '1' : '0'}" style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
                   <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-                    <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
+                      ${corrBadgeHtml}
+                      ${ptsDiffHtml}
+                    </div>
                     ${stBadge}
                   </div>
                   <div style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
@@ -2046,7 +2081,7 @@ window.StudentCustomAssignment = (function () {
                     </div>
                   ` : ''}
 
-                  ${it.teacher_feedback ? `<div style="font-size: 12.5px; color: var(--primary); margin-top: 6px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(it.teacher_feedback)}</div>` : ''}
+                  ${teacherNoteHtml}
                 </div>
               `;
             }
@@ -2056,22 +2091,60 @@ window.StudentCustomAssignment = (function () {
             const exp = resultData.can_reveal_answers ? shared.safeStr(it.explanation, '') : '';
 
             return `
-              <div style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
+              <div class="ca-result-item-card${hasCorr ? ' corr-item-highlight' : ''}" id="ca-res-part-${shared.escapeHtml(it.question_id)}" data-question-id="${shared.escapeHtml(it.question_id)}" data-has-correction="${hasCorr ? '1' : '0'}" style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-                  <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
+                    ${corrBadgeHtml}
+                    ${ptsDiffHtml}
+                  </div>
                   ${stBadge}
                 </div>
                 <div style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
                 <div style="font-size: 13px; color: var(--text-main);">Câu trả lời của bạn: <strong>${shared.escapeHtml(yourAns)}</strong></div>
                 ${rightAns ? `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">Đáp án đúng: <strong>${shared.escapeHtml(rightAns)}</strong></div>` : ''}
                 ${exp ? `<div style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">💡 ${shared.escapeHtml(exp)}</div>` : ''}
-                ${it.teacher_feedback ? `<div style="font-size: 12.5px; color: var(--primary); margin-top: 4px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(it.teacher_feedback)}</div>` : ''}
+                ${teacherNoteHtml}
               </div>
             `;
           }).join('')}
         </div>
       </div>
     `;
+
+    // Bộ lọc "Chỉ xem phần cô sửa" / "Xem tất cả"
+    const filterBtns = container.querySelectorAll('.corr-filter-btn[data-corr-filter]');
+    if (filterBtns.length > 0) {
+      filterBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-corr-filter');
+          filterBtns.forEach(b => {
+            const active = b === btn;
+            b.classList.toggle('is-active', active);
+            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+          container.querySelectorAll('.ca-result-item-card').forEach(card => {
+            const isCorr = card.getAttribute('data-has-correction') === '1';
+            card.style.display = (mode === 'corrected' && !isCorr) ? 'none' : '';
+          });
+        });
+      });
+    }
+
+    // Tự cuộn đến phần cô đã sửa khi học viên mở từ popup thông báo
+    if (focusPartId || (correctionsCount > 0 && focusPartId !== null)) {
+      const targetEl = (focusPartId && container.querySelector(`#ca-res-part-${CSS && CSS.escape ? CSS.escape(focusPartId) : focusPartId}`))
+        || container.querySelector('.ca-result-item-card.corr-item-highlight');
+      if (targetEl) {
+        setTimeout(() => {
+          try {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            targetEl.classList.add('corr-focus-pulse');
+            setTimeout(() => targetEl.classList.remove('corr-focus-pulse'), 2800);
+          } catch (_) {}
+        }, 140);
+      }
+    }
 
     // Gắn phần tử so sánh dùng chung bằng DOM API (createElement + textContent)
     if (typeof shared.renderDictationComparison === 'function') {
@@ -2235,7 +2308,7 @@ window.StudentCustomAssignment = (function () {
   // ---------------------------------------------------------------------------
   // MỞ MODAL LÀM BÀI PHÍA HỌC VIÊN (DASHBOARD & LESSON)
   // ---------------------------------------------------------------------------
-  async function openAssignmentModal(assignmentId, { onSubmitted = null, attemptId = null } = {}) {
+  async function openAssignmentModal(assignmentId, { onSubmitted = null, attemptId = null, focusPartId = null } = {}) {
     const shared = S();
     const modal = el('modal-custom-assignment-player');
     const titleEl = el('ca-player-modal-title');
@@ -2262,6 +2335,7 @@ window.StudentCustomAssignment = (function () {
           const res = await window.Student.getCustomAttemptResult(attemptId);
           renderResultScreen(bodyEl, res, {
             isPreview: false,
+            focusPartId,
             onRetry: async () => openAssignmentModal(assignmentId, { onSubmitted })
           });
           return;
@@ -2283,7 +2357,7 @@ window.StudentCustomAssignment = (function () {
         </div>
       `;
       const retry = el('btn-ca-retry-load');
-      if (retry) retry.addEventListener('click', () => openAssignmentModal(assignmentId, { onSubmitted, attemptId }));
+      if (retry) retry.addEventListener('click', () => openAssignmentModal(assignmentId, { onSubmitted, attemptId, focusPartId }));
     }
   }
 

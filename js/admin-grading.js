@@ -97,6 +97,19 @@ document.addEventListener('DOMContentLoaded', async function () {
       return `${m}:${s}`;
     }
 
+    function escapeHtml(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function normTeacherNote(str) {
+      return String(str == null ? '' : str).trim().replace(/\s+/g, ' ');
+    }
+
     try {
       const classId = filterClass.value || null;
       const status = filterStatus.value || 'submitted';
@@ -216,6 +229,12 @@ document.addEventListener('DOMContentLoaded', async function () {
                         </button>
                       </div>
                       <div class="rec-player-slot" data-rp-kind="take" data-rp-key="${takeTrackKey}" data-rec-id="${rec.id}" data-take-idx="${tIdx}" data-url="${take.storage_path}" data-mime="${take.mime_type || ''}" data-dur="${take.duration_seconds || 0}"></div>
+                      ${take.id && !String(take.id).startsWith('legacy-') ? `
+                        <div class="corr-take-note-wrap">
+                          <label class="corr-take-note-label" for="take-note-${escapeHtml(take.id)}">✏️ Ghi chú sửa lỗi cho Bản ghi ${take.position || tIdx + 1} (tùy chọn):</label>
+                          <input type="text" id="take-note-${escapeHtml(take.id)}" class="form-control input-take-note" data-rec-id="${escapeHtml(rec.id)}" data-take-id="${escapeHtml(take.id)}" data-orig-note="${escapeHtml(take.teacher_note || '')}" data-take-label="Bản ghi ${take.position || tIdx + 1}" value="${escapeHtml(take.teacher_note || '')}" placeholder="Ví dụ: Lỗi thanh 3 ở từ thứ hai, cần đọc rõ hơn..." />
+                        </div>
+                      ` : ''}
                     </div>
                   `;
                 }).join('')}
@@ -235,18 +254,18 @@ document.addEventListener('DOMContentLoaded', async function () {
             </div>
 
             <!-- Form chấm điểm & nhận xét (Hỗ trợ cả Chữ & Giọng nói) -->
-            <form class="form-grade-recording" data-id="${rec.id}">
+            <form class="form-grade-recording" data-id="${escapeHtml(rec.id)}" data-is-graded="${isGraded ? '1' : '0'}" data-orig-score="${isGraded ? escapeHtml(currentScore) : ''}" data-orig-comment="${escapeHtml(currentComment)}" data-has-voice="${rec.teacher_audio_url ? '1' : '0'}">
               <div style="display: grid; grid-template-columns: 140px 1fr; gap: 12px; align-items: start;">
                 <div class="form-group" style="margin-bottom: 0;">
                   <label class="form-label" style="font-size: 12px; font-weight: 700;">Điểm số (0 - 100) *</label>
-                  <input type="number" min="0" max="100" class="form-control input-score" required value="${currentScore}" placeholder="Ví dụ: 85" style="font-weight: 700; font-size: 15px;">
+                  <input type="number" min="0" max="100" class="form-control input-score" required value="${escapeHtml(currentScore)}" placeholder="Ví dụ: 85" style="font-weight: 700; font-size: 15px;">
                 </div>
 
                 <div class="form-group" style="margin-bottom: 0;">
                   <label class="form-label" style="font-size: 12px; font-weight: 700;">
                     Lời nhận xét bằng chữ <span style="font-weight: normal; color: var(--text-muted);">(tùy chọn nếu đã ghi âm)</span>
                   </label>
-                  <input type="text" class="form-control input-comment" value="${currentComment}" placeholder="Ví dụ: Phát âm thanh 1 và 4 rất tốt, chú ý uốn lưỡi chữ 'zh'...">
+                  <input type="text" class="form-control input-comment" value="${escapeHtml(currentComment)}" placeholder="Ví dụ: Phát âm thanh 1 và 4 rất tốt, chú ý uốn lưỡi chữ 'zh'...">
                 </div>
               </div>
 
@@ -296,11 +315,18 @@ document.addEventListener('DOMContentLoaded', async function () {
                 </div>
               </div>
 
-              <!-- Nút Lưu kết quả -->
-              <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
-                <button type="submit" class="btn btn-primary btn-submit-grade" style="height: 40px; padding: 0 20px;">
-                  💾 ${isGraded ? 'Cập nhật điểm & Nhận xét' : 'Lưu kết quả & Thưởng XP'}
-                </button>
+              <!-- Tóm tắt thay đổi + Nút Lưu kết quả -->
+              <div class="corr-teacher-savebar" style="margin-top: 12px;">
+                <div id="rec-corr-preview-${escapeHtml(rec.id)}" class="corr-teacher-preview" aria-live="polite"></div>
+                <div class="corr-teacher-savebar-actions">
+                  <label class="corr-notif-toggle">
+                    <input type="checkbox" class="input-send-notif" data-rec-id="${escapeHtml(rec.id)}" checked>
+                    <span>Gửi thông báo cho học viên</span>
+                  </label>
+                  <button type="submit" class="btn btn-primary btn-submit-grade" style="min-height: 44px; padding: 0 20px;">
+                    💾 ${isGraded ? 'Cập nhật điểm &amp; Nhận xét' : 'Lưu kết quả &amp; Thưởng XP'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -464,6 +490,7 @@ document.addEventListener('DOMContentLoaded', async function () {
                 const audioEl = document.getElementById(`teacher-draft-audio-${recId}`);
                 if (audioEl) audioEl.src = objectUrl;
               }
+              updateRecordingPreview(recId);
             };
 
             mediaRecorder.start(250);
@@ -526,7 +553,78 @@ document.addEventListener('DOMContentLoaded', async function () {
           if (startBtn) startBtn.textContent = '🎙️ Thu âm lời nhận xét';
           const hintEl = document.getElementById(`teacher-voice-hint-${recId}`);
           if (hintEl) hintEl.style.display = 'inline';
+          updateRecordingPreview(recId);
         });
+      });
+
+      function updateRecordingPreview(recId) {
+        const previewEl = document.getElementById(`rec-corr-preview-${recId}`);
+        const form = document.querySelector(`.form-grade-recording[data-id="${recId}"]`);
+        if (!previewEl || !form) return;
+
+        const isGraded = form.dataset.isGraded === '1';
+        const origScore = form.dataset.origScore;
+        const origComment = normTeacherNote(form.dataset.origComment || '');
+        const scoreInput = form.querySelector('.input-score');
+        const commentInput = form.querySelector('.input-comment');
+        const sendNotifInput = form.querySelector('.input-send-notif');
+        const sendNotif = sendNotifInput ? sendNotifInput.checked : true;
+
+        const curScoreStr = scoreInput ? String(scoreInput.value).trim() : '';
+        const curComment = normTeacherNote(commentInput ? commentInput.value : '');
+        const hasNewVoice = cardVoiceDrafts.has(recId);
+
+        const changedParts = [];
+        document.querySelectorAll(`.input-take-note[data-rec-id="${recId}"]`).forEach(inp => {
+          const origN = normTeacherNote(inp.dataset.origNote || '');
+          const curN = normTeacherNote(inp.value);
+          if (curN !== origN && curN.length > 0) {
+            changedParts.push(inp.dataset.takeLabel || 'Bản ghi');
+          } else if (curN !== origN && origN.length > 0) {
+            changedParts.push(`${inp.dataset.takeLabel || 'Bản ghi'} (xóa ghi chú)`);
+          }
+        });
+
+        const scoreChanged = isGraded && curScoreStr !== '' && String(parseInt(curScoreStr, 10)) !== String(origScore);
+        const commentChanged = curComment !== origComment && (curComment.length > 0 || isGraded);
+
+        if (scoreChanged) changedParts.push('Điểm tổng');
+        if (commentChanged) changedParts.push('Nhận xét chung');
+        if (hasNewVoice) changedParts.push('Nhận xét giọng nói');
+
+        previewEl.textContent = '';
+        if (!sendNotif) {
+          previewEl.textContent = changedParts.length > 0
+            ? `Đã sửa ${changedParts.length} phần (${changedParts.join(', ')}) — đang tắt thông báo cho học viên.`
+            : 'Đang tắt thông báo — điểm và ghi chú vẫn được lưu nhưng học viên không nhận popup.';
+          previewEl.classList.toggle('is-active', changedParts.length > 0);
+          return;
+        }
+
+        if (changedParts.length > 0) {
+          previewEl.textContent = `Học viên sẽ được báo: ${changedParts.length} phần đã sửa (${changedParts.join(', ')}).`;
+          previewEl.classList.toggle('is-active', true);
+        } else if (!isGraded) {
+          previewEl.textContent = 'Học viên sẽ nhận thông báo bài ghi âm đã được chấm xong.';
+          previewEl.classList.toggle('is-active', true);
+        } else {
+          previewEl.textContent = 'Chưa có thay đổi nào so với lần chấm trước (nếu bấm lưu sẽ không gửi lại thông báo).';
+          previewEl.classList.toggle('is-active', false);
+        }
+      }
+
+      document.querySelectorAll('.form-grade-recording').forEach(form => {
+        const recId = form.dataset.id;
+        const scoreInput = form.querySelector('.input-score');
+        const commentInput = form.querySelector('.input-comment');
+        const sendNotifInput = form.querySelector('.input-send-notif');
+        if (scoreInput) scoreInput.addEventListener('input', () => updateRecordingPreview(recId));
+        if (commentInput) commentInput.addEventListener('input', () => updateRecordingPreview(recId));
+        if (sendNotifInput) sendNotifInput.addEventListener('change', () => updateRecordingPreview(recId));
+        document.querySelectorAll(`.input-take-note[data-rec-id="${recId}"]`).forEach(inp => {
+          inp.addEventListener('input', () => updateRecordingPreview(recId));
+        });
+        updateRecordingPreview(recId);
       });
 
       // Gắn sự kiện gửi Chấm điểm & Nhận xét
@@ -536,10 +634,21 @@ document.addEventListener('DOMContentLoaded', async function () {
           const recId = form.dataset.id;
           const scoreInput = form.querySelector('.input-score');
           const commentInput = form.querySelector('.input-comment');
+          const sendNotifInput = form.querySelector('.input-send-notif');
           const submitBtn = form.querySelector('.btn-submit-grade');
 
           const score = parseInt(scoreInput.value, 10);
           const comment = commentInput.value.trim();
+          const sendNotification = sendNotifInput ? sendNotifInput.checked : true;
+          const takeNotes = [];
+          document.querySelectorAll(`.input-take-note[data-rec-id="${recId}"]`).forEach(inp => {
+            if (inp.dataset.takeId) {
+              takeNotes.push({
+                id: inp.dataset.takeId,
+                teacher_note: inp.value.trim()
+              });
+            }
+          });
           const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '💾 Lưu điểm';
 
           try {
@@ -575,7 +684,9 @@ document.addEventListener('DOMContentLoaded', async function () {
               comment,
               teacherAudioUrl,
               teacherAudioMime,
-              teacherAudioDuration
+              teacherAudioDuration,
+              takeNotes,
+              sendNotification
             });
 
             // Thu hồi objectUrl nếu có
@@ -588,7 +699,18 @@ document.addEventListener('DOMContentLoaded', async function () {
             const xpBonus = (res && res.xp_awarded > 0)
               ? ` (+${res.xp_awarded} XP cho học sinh)`
               : (res && res.already_rewarded ? ' (Điểm XP đã được tính trước đó)' : '');
-            showAlert(`Đã chấm và gửi thông báo cho học viên — Điểm: ${score}/100${xpBonus}.`, 'success');
+            const changesCount = (res && Number.isFinite(Number(res.changes_count))) ? Number(res.changes_count) : 0;
+            let summaryMsg = '';
+            if (!sendNotification) {
+              summaryMsg = `Đã lưu điểm ${score}/100${xpBonus} (không gửi thông báo cho học viên).`;
+            } else if (changesCount > 0 && res && res.notification_sent !== false) {
+              summaryMsg = `Đã chấm và báo cho học viên: ${changesCount} phần được sửa — Điểm: ${score}/100${xpBonus}.`;
+            } else if (res && res.notification_sent === false) {
+              summaryMsg = `Đã lưu điểm ${score}/100${xpBonus} (không có thay đổi mới nên không gửi thêm thông báo).`;
+            } else {
+              summaryMsg = `Đã chấm và gửi thông báo cho học viên — Điểm: ${score}/100${xpBonus}.`;
+            }
+            showAlert(summaryMsg, 'success');
 
             // Cập nhật lại danh sách và số lượng chờ chấm
             await loadRecordings();

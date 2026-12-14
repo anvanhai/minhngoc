@@ -1324,15 +1324,32 @@ window.Admin = (function () {
     return data;
   }
 
-  async function gradeCustomAttemptAnswers(attemptId, grades) {
+  async function gradeCustomAttemptAnswers(attemptId, grades, options = {}) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
 
+    const sendNotification = options && options.sendNotification !== undefined
+      ? Boolean(options.sendNotification)
+      : true;
+
     const { data, error } = await db.rpc('grade_custom_attempt_answers', {
       p_attempt_id: attemptId || null,
-      p_grades: Array.isArray(grades) ? grades : []
+      p_grades: Array.isArray(grades) ? grades : [],
+      p_send_notification: sendNotification
     });
-    if (error) throw error;
+    if (error) {
+      const code = String(error.code || '');
+      const msg = String(error.message || '');
+      if (code === 'PGRST202' || msg.includes('p_send_notification')) {
+        const fb = await db.rpc('grade_custom_attempt_answers', {
+          p_attempt_id: attemptId || null,
+          p_grades: Array.isArray(grades) ? grades : []
+        });
+        if (fb.error) throw fb.error;
+        return fb.data;
+      }
+      throw error;
+    }
     return data;
   }
 
@@ -1575,20 +1592,35 @@ window.Admin = (function () {
       db.from('recording_submissions')
         .select(`
           id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at,
-          recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds)
+          recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds, teacher_note)
         `)
         .eq('assignment_id', assignmentId)
     ]);
 
     if (studentsRes.error) throw studentsRes.error;
     if (subsRes.error) throw subsRes.error;
-    if (recsRes.error) console.warn('Lỗi tải recording_submissions:', recsRes.error);
+    let recsData = recsRes.data || [];
+    if (recsRes.error) {
+      const recErrMsg = String(recsRes.error.message || '');
+      if (String(recsRes.error.code || '') === '42703' || recErrMsg.includes('teacher_note')) {
+        const fbRecs = await db.from('recording_submissions')
+          .select(`
+            id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at,
+            recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds)
+          `)
+          .eq('assignment_id', assignmentId);
+        if (!fbRecs.error) recsData = fbRecs.data || [];
+        else console.warn('Lỗi tải recording_submissions:', fbRecs.error);
+      } else {
+        console.warn('Lỗi tải recording_submissions:', recsRes.error);
+      }
+    }
 
     const subMap = {};
     (subsRes.data || []).forEach(s => { subMap[s.student_id] = s; });
 
     const recMap = {};
-    (recsRes.data || []).forEach(r => { recMap[r.student_id] = r; });
+    recsData.forEach(r => { recMap[r.student_id] = r; });
 
     return (studentsRes.data || []).map(item => {
       const student = item.student || null;
@@ -1642,20 +1674,31 @@ window.Admin = (function () {
   async function getRecordingsForGrading({ classId = 'all', status = 'all' } = {}) {
     const db = getDb();
     if (!db) return [];
-    let query = db
-      .from('recording_submissions')
-      .select(`
-        *,
-        recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds),
-        student:profiles!recording_submissions_student_id_fkey(id, display_name, username, avatar_url),
-        class:classes(id, name, level),
-        lesson:lessons(id, order_index, title_zh, title_vi),
-        assignment:assignments(id, title, reward_xp)
-      `);
-    if (classId && classId !== 'all') query = query.eq('class_id', classId);
-    if (status && status !== 'all') query = query.eq('status', status);
-    query = query.order('created_at', { ascending: false });
-    const { data, error } = await query;
+    const buildQuery = (includeTakeNote) => {
+      const recCols = includeTakeNote
+        ? 'id, position, storage_path, mime_type, duration_seconds, teacher_note'
+        : 'id, position, storage_path, mime_type, duration_seconds';
+      let q = db
+        .from('recording_submissions')
+        .select(`
+          *,
+          recordings:submission_recordings(${recCols}),
+          student:profiles!recording_submissions_student_id_fkey(id, display_name, username, avatar_url),
+          class:classes(id, name, level),
+          lesson:lessons(id, order_index, title_zh, title_vi),
+          assignment:assignments(id, title, reward_xp)
+        `);
+      if (classId && classId !== 'all') q = q.eq('class_id', classId);
+      if (status && status !== 'all') q = q.eq('status', status);
+      return q.order('created_at', { ascending: false });
+    };
+
+    let { data, error } = await buildQuery(true);
+    if (error && (String(error.code || '') === '42703' || String(error.message || '').includes('teacher_note'))) {
+      const fb = await buildQuery(false);
+      data = fb.data;
+      error = fb.error;
+    }
     if (error) throw error;
 
     const list = data || [];
@@ -1714,7 +1757,7 @@ window.Admin = (function () {
     };
   }
 
-  async function gradeRecording({ submissionId, recordingId, score, comment, teacherAudioUrl, teacherAudioMime, teacherAudioDuration }) {
+  async function gradeRecording({ submissionId, recordingId, score, comment, teacherAudioUrl, teacherAudioMime, teacherAudioDuration, takeNotes, sendNotification = true }) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
 
@@ -1726,7 +1769,8 @@ window.Admin = (function () {
       throw new Error('Điểm số phải là số từ 0 đến 100');
     }
 
-    const { data, error } = await db.rpc('grade_recording_submission', {
+    const cleanTakeNotes = Array.isArray(takeNotes) && takeNotes.length > 0 ? takeNotes : null;
+    const baseParams = {
       p_recording_id: recId,
       p_submission_id: recId,
       p_score: parsedScore,
@@ -1734,8 +1778,23 @@ window.Admin = (function () {
       p_teacher_audio_url: teacherAudioUrl || null,
       p_teacher_audio_mime: teacherAudioMime || 'audio/webm',
       p_teacher_audio_duration: teacherAudioDuration || 0
+    };
+
+    const { data, error } = await db.rpc('grade_recording_submission', {
+      ...baseParams,
+      p_take_notes: cleanTakeNotes,
+      p_send_notification: sendNotification !== false
     });
-    if (error) throw error;
+    if (error) {
+      const code = String(error.code || '');
+      const msg = String(error.message || '');
+      if (code === 'PGRST202' || msg.includes('p_take_notes') || msg.includes('p_send_notification')) {
+        const fb = await db.rpc('grade_recording_submission', baseParams);
+        if (fb.error) throw fb.error;
+        return fb.data;
+      }
+      throw error;
+    }
     return data;
   }
 

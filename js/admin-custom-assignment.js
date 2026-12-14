@@ -2559,9 +2559,16 @@ window.AdminCustomAssignment = (function () {
               : items.map((it, idx) => renderTeacherItemReviewHtmlSafe(it, idx)).join('')}
           </div>
 
-          ${items.some(it => it && (it.needs_manual_grading || it.question_type === 'translation')) ? `
-            <div style="margin-top: 16px; text-align: right;">
-              <button type="button" id="btn-ca-save-manual-grades" class="btn btn-primary">💾 Lưu điểm chấm tay & cập nhật tổng</button>
+          ${items.length > 0 ? `
+            <div class="corr-teacher-savebar" style="margin-top: 16px;">
+              <div id="ca-corr-live-preview" class="corr-teacher-preview" aria-live="polite"></div>
+              <div class="corr-teacher-savebar-actions">
+                <label class="corr-notif-toggle">
+                  <input type="checkbox" id="ca-corr-send-notif" checked>
+                  <span>Gửi thông báo cho học viên</span>
+                </label>
+                <button type="button" id="btn-ca-save-manual-grades" class="btn btn-primary" style="min-height: 44px;">💾 Lưu điểm &amp; ghi chú</button>
+              </div>
             </div>
           ` : ''}
         `;
@@ -2591,36 +2598,137 @@ window.AdminCustomAssignment = (function () {
         const sw = el('ca-teacher-attempt-switch');
         if (sw) sw.addEventListener('change', () => openStudentAttemptDetailView(sw.value));
 
+        const normTeacherNote = (v) => String(v || '').trim().replace(/\s+/g, ' ');
+
+        function collectCustomGradeChanges() {
+          const toSubmit = [];
+          const changedLabels = [];
+          let hasPendingManual = false;
+          bodyEl.querySelectorAll('.ca-manual-grade-row').forEach(row => {
+            const qid = row.dataset.qid;
+            const ptsInput = row.querySelector('.ca-manual-pts');
+            const fbInput = row.querySelector('.ca-manual-fb');
+            const parsedMax = parseFloat(row.dataset.maxPts || '1');
+            const maxPts = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 1;
+            const origPts = Number.isFinite(parseFloat(row.dataset.origPts || '0')) ? parseFloat(row.dataset.origPts || '0') : 0;
+            const origFb = normTeacherNote(row.dataset.origFb || '');
+            const needsManual = row.dataset.needsManual === '1';
+            const partLabel = row.dataset.partLabel || 'Câu hỏi';
+
+            const parsedPts = ptsInput ? parseFloat(ptsInput.value) : origPts;
+            const clampedPts = Math.max(0, Math.min(maxPts, Number.isFinite(parsedPts) ? parsedPts : origPts));
+            const newFbRaw = fbInput ? fbInput.value.trim() : '';
+            const newFbNorm = normTeacherNote(newFbRaw);
+
+            const ptsChanged = Math.abs(clampedPts - origPts) > 0.001;
+            const fbChanged = newFbNorm !== origFb;
+            if (needsManual) hasPendingManual = true;
+
+            if (ptsChanged || fbChanged || needsManual) {
+              toSubmit.push({
+                question_id: qid,
+                points_awarded: clampedPts,
+                is_correct: clampedPts >= maxPts,
+                teacher_feedback: newFbRaw
+              });
+            }
+            if (ptsChanged || fbChanged) {
+              changedLabels.push(partLabel);
+            }
+          });
+          return { toSubmit, changedLabels, hasPendingManual };
+        }
+
+        function updateCustomCorrectionsPreview() {
+          const previewEl = el('ca-corr-live-preview');
+          const notifChk = el('ca-corr-send-notif');
+          if (!previewEl) return;
+          const { changedLabels, hasPendingManual } = collectCustomGradeChanges();
+          const sendNotif = notifChk ? notifChk.checked : true;
+
+          previewEl.textContent = '';
+          const summarySpan = document.createElement('span');
+          if (changedLabels.length > 0) {
+            const shown = changedLabels.slice(0, 4).join(', ');
+            const extra = changedLabels.length > 4 ? ` và ${changedLabels.length - 4} phần khác` : '';
+            summarySpan.textContent = sendNotif
+              ? `Học viên sẽ được báo: ${changedLabels.length} phần đã sửa (${shown}${extra}).`
+              : `Đã sửa ${changedLabels.length} phần (${shown}${extra}) — đang tắt thông báo cho học viên.`;
+            previewEl.classList.toggle('is-active', true);
+          } else if (hasPendingManual) {
+            summarySpan.textContent = sendNotif
+              ? 'Bài có câu chờ chấm tay — bấm Lưu để chốt điểm và báo học viên.'
+              : 'Bài có câu chờ chấm tay — đang tắt thông báo cho học viên.';
+            previewEl.classList.toggle('is-active', true);
+          } else {
+            summarySpan.textContent = 'Chưa có thay đổi điểm hoặc ghi chú nào. Bấm "✏️ Sửa điểm / Ghi chú" trên câu bất kỳ để sửa.';
+            previewEl.classList.toggle('is-active', false);
+          }
+          previewEl.appendChild(summarySpan);
+        }
+
+        bodyEl.querySelectorAll('.btn-ca-toggle-edit').forEach(toggleBtn => {
+          toggleBtn.addEventListener('click', () => {
+            const qid = toggleBtn.dataset.qid;
+            const panel = bodyEl.querySelector(`.ca-manual-grade-panel[data-qid="${qid}"]`);
+            if (!panel) return;
+            const isHidden = panel.hidden;
+            panel.hidden = !isHidden;
+            toggleBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+            toggleBtn.textContent = isHidden ? '▲ Ẩn khung sửa' : '✏️ Sửa điểm / Ghi chú';
+            if (isHidden) {
+              const fbInp = panel.querySelector('.ca-manual-fb');
+              if (fbInp) fbInp.focus();
+            }
+          });
+        });
+
+        bodyEl.querySelectorAll('.ca-manual-pts, .ca-manual-fb').forEach(inp => {
+          inp.addEventListener('input', updateCustomCorrectionsPreview);
+        });
+        const sendNotifChk = el('ca-corr-send-notif');
+        if (sendNotifChk) sendNotifChk.addEventListener('change', updateCustomCorrectionsPreview);
+        updateCustomCorrectionsPreview();
+
         const saveBtn = el('btn-ca-save-manual-grades');
         if (saveBtn) {
           saveBtn.addEventListener('click', async () => {
-            const grades = [];
-            bodyEl.querySelectorAll('.ca-manual-grade-row').forEach(row => {
-              const qid = row.dataset.qid;
-              const ptsInput = row.querySelector('.ca-manual-pts');
-              const fbInput = row.querySelector('.ca-manual-fb');
-              const parsedMax = parseFloat(row.dataset.maxPts || '1');
-              const maxPts = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 1;
-              const parsedPts = ptsInput ? parseFloat(ptsInput.value) : 0;
-              const pts = Number.isFinite(parsedPts) ? parsedPts : 0;
-              grades.push({
-                question_id: qid,
-                points_awarded: Math.max(0, Math.min(maxPts, pts)),
-                is_correct: pts >= maxPts,
-                teacher_feedback: fbInput ? fbInput.value.trim() : ''
-              });
-            });
+            const { toSubmit, changedLabels } = collectCustomGradeChanges();
+            const sendNotif = sendNotifChk ? sendNotifChk.checked : true;
+            if (toSubmit.length === 0) {
+              const al = el('ca-manual-grade-alert');
+              if (al) {
+                al.className = 'alert alert-info show';
+                al.textContent = 'Chưa có thay đổi điểm hoặc ghi chú nào để lưu.';
+              }
+              return;
+            }
             try {
               saveBtn.disabled = true;
-              saveBtn.textContent = '⏳ Đang lưu điểm...';
-              const gradeRes = await window.Admin.gradeCustomAttemptAnswers(att.id, grades);
+              saveBtn.textContent = '⏳ Đang lưu...';
+              const gradeRes = await window.Admin.gradeCustomAttemptAnswers(att.id, toSubmit, {
+                sendNotification: sendNotif
+              });
               await openStudentAttemptDetailView(att.id);
               const al = el('ca-manual-grade-alert');
               if (al) {
                 al.className = 'alert alert-success show';
-                al.textContent = (gradeRes && gradeRes.notification_sent === false)
-                  ? '✅ Đã lưu điểm chấm tay câu này (bài vẫn còn câu khác chờ chấm hoàn tất)!'
-                  : '✅ Đã chấm và gửi thông báo cho học viên!';
+                const changesCount = (gradeRes && Number.isFinite(Number(gradeRes.changes_count)))
+                  ? Number(gradeRes.changes_count)
+                  : changedLabels.length;
+                if (gradeRes && gradeRes.pending_manual_count > 0) {
+                  al.textContent = '✅ Đã lưu điểm và ghi chú câu này (bài vẫn còn câu khác chờ chấm hoàn tất).';
+                } else if (!sendNotif) {
+                  al.textContent = changesCount > 0
+                    ? `✅ Đã lưu ${changesCount} phần đã sửa (không gửi thông báo cho học viên).`
+                    : '✅ Đã lưu điểm và ghi chú (không gửi thông báo cho học viên).';
+                } else if (changesCount > 0 && gradeRes && gradeRes.notification_sent !== false) {
+                  al.textContent = `✅ Đã chấm và báo cho học viên: ${changesCount} phần được sửa!`;
+                } else if (gradeRes && gradeRes.notification_sent === false) {
+                  al.textContent = '✅ Đã lưu điểm (không có thay đổi mới nên không gửi thêm thông báo).';
+                } else {
+                  al.textContent = '✅ Đã chấm và gửi thông báo cho học viên!';
+                }
               }
             } catch (err) {
               if (shared && typeof shared.logRpcError === 'function') {
@@ -2636,7 +2744,7 @@ window.AdminCustomAssignment = (function () {
                   : 'Chưa lưu được điểm chấm tay. Vui lòng thử lại!';
               }
               saveBtn.disabled = false;
-              saveBtn.textContent = '💾 Lưu điểm chấm tay & cập nhật tổng';
+              saveBtn.textContent = '💾 Lưu điểm & ghi chú';
             }
           });
         }
@@ -2779,30 +2887,43 @@ window.AdminCustomAssignment = (function () {
         `;
       }
 
-      const allowManualEdit = Boolean(it.needs_manual_grading) || it.question_type === 'translation';
+      const existingFb = shared.safeStr(it.teacher_feedback, '').trim();
+      const hasManualEdit = Boolean(existingFb) || (it.manual_points !== null && it.manual_points !== undefined);
+      const isDefaultOpen = Boolean(it.needs_manual_grading) || it.question_type === 'translation' || hasManualEdit;
+      const partLabel = `Câu ${it.question_order ?? (itemIdx + 1)} · ${tMeta.shortLabel}`;
 
       return `
         <div style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
             <span class="ca-q-badge">${tMeta.icon} Câu ${it.question_order ?? '?'}: ${shared.escapeHtml(tMeta.shortLabel)}</span>
-            ${statusBadge}
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              ${hasManualEdit ? '<span class="corr-badge-inline">✏️ Đã sửa/ghi chú</span>' : ''}
+              ${statusBadge}
+            </div>
           </div>
           <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(shared.safeStr(it.prompt_text, ''))}</div>
           <div style="font-size: 13px; margin-bottom: 4px;"><span style="color: var(--text-muted);">Học viên trả lời:</span> <strong class="dict-prewrap">${shared.escapeHtml(studentRespText)}</strong></div>
           ${expectedText ? `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> ${it.question_type === 'dictation' && typeof shared.formatStructuredScriptHtml === 'function' ? shared.formatStructuredScriptHtml(expectedText) : `<span class="dict-prewrap">${shared.escapeHtml(expectedText)}</span>`}</div>` : ''}
           ${dictationExtraHtml}
-          ${allowManualEdit ? `
-            <div class="ca-manual-grade-row" data-qid="${shared.escapeHtml(it.question_id)}" data-max-pts="${maxPts}">
-              <div>
-                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Chấm điểm (0–${maxPts}):</label>
-                <input type="number" step="0.5" min="0" max="${maxPts}" class="form-control ca-manual-pts" value="${earnedPts}" style="height: 34px; font-size: 13px;">
-              </div>
-              <div>
-                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Nhận xét câu này (tùy chọn):</label>
-                <input type="text" class="form-control ca-manual-fb" value="${shared.escapeHtml(shared.safeStr(it.teacher_feedback, ''))}" placeholder="Nhận xét bài dịch của học viên..." style="height: 34px; font-size: 13px;">
-              </div>
+          ${!isDefaultOpen ? `
+            <div style="margin-top: 8px;">
+              <button type="button" class="btn btn-outline btn-sm btn-ca-toggle-edit" data-qid="${shared.escapeHtml(it.question_id)}" aria-expanded="false" style="min-height: 36px; font-size: 12px;">
+                ✏️ Sửa điểm / Ghi chú
+              </button>
             </div>
           ` : ''}
+          <div class="ca-manual-grade-panel" data-qid="${shared.escapeHtml(it.question_id)}" ${isDefaultOpen ? '' : 'hidden'}>
+            <div class="ca-manual-grade-row" data-qid="${shared.escapeHtml(it.question_id)}" data-max-pts="${maxPts}" data-orig-pts="${earnedPts}" data-orig-fb="${shared.escapeHtml(existingFb)}" data-needs-manual="${it.needs_manual_grading ? '1' : '0'}" data-part-label="${shared.escapeHtml(partLabel)}">
+              <div>
+                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Chấm điểm (0–${maxPts}):</label>
+                <input type="number" step="0.5" min="0" max="${maxPts}" class="form-control ca-manual-pts" value="${earnedPts}" style="min-height: 38px; font-size: 14px;">
+              </div>
+              <div>
+                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Sửa lỗi / ghi chú cho học viên (tùy chọn):</label>
+                <input type="text" class="form-control ca-manual-fb" value="${shared.escapeHtml(existingFb)}" placeholder="Ghi lỗi sai, cách sửa đúng hoặc lời giải thích..." style="min-height: 38px; font-size: 14px;">
+              </div>
+            </div>
+          </div>
         </div>
       `;
     }

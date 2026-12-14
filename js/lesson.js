@@ -1568,7 +1568,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     });
   }
 
-  async function openSpeakingModal(assign) {
+  async function openSpeakingModal(assign, focusOpts = {}) {
     currentSpeakingAssign = assign;
     speakingModalTitle.textContent = `🎙️ ${assign.title}`;
     speakingModalDesc.textContent = assign.description || 'Đọc to rõ ràng câu/đoạn tiếng Trung bên dưới và nộp bản ghi âm để cô giáo chấm điểm.';
@@ -1640,15 +1640,20 @@ document.addEventListener('DOMContentLoaded', async function () {
         speakingPrevSubmissionInfo.innerHTML = `
           <div style="font-weight: 700; color: var(--text-main); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
             <span>📌 Bài nộp ghi âm của bạn:</span>
-            ${scoreBadge}
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span id="lesson-speaking-score-diff-slot"></span>
+              ${scoreBadge}
+            </div>
           </div>
           ${isGraded ? `<div style="font-size: 13px; color: #16a34a; font-weight: 700; margin-bottom: 6px;">⚡ Điểm thưởng: +${Math.round((safeScore / 100) * (assign.reward_xp || 30))} XP</div>` : ''}
+          <div id="lesson-speaking-corr-filter-slot"></div>
 
           <!-- Khối lời nhận xét của cô giáo (luôn hiện khi đã chấm hoặc có nhận xét chữ/giọng nói) -->
           ${(isGraded || hasVoiceFeedback || hasTextFeedback) ? `
-            <div style="margin: 10px 0; background: rgba(59, 130, 246, 0.08); border: 1.5px solid rgba(59, 130, 246, 0.3); border-radius: var(--radius-sm); padding: 12px 14px;">
-              <div style="font-weight: 700; color: var(--primary); font-size: 13px; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
-                🎙️ Lời nhận xét của cô giáo
+            <div id="lesson-speaking-overall-box" data-corr-part="overall" data-has-correction="0" style="margin: 10px 0; background: rgba(59, 130, 246, 0.08); border: 1.5px solid rgba(59, 130, 246, 0.3); border-radius: var(--radius-sm); padding: 12px 14px;">
+              <div style="font-weight: 700; color: var(--primary); font-size: 13px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span>🎙️ Lời nhận xét của cô giáo</span>
+                <span id="lesson-speaking-overall-corr-badge"></span>
               </div>
               ${hasVoiceFeedback ? `
                 <div style="margin-bottom: ${hasTextFeedback ? '8px' : '0'};">
@@ -1679,7 +1684,7 @@ document.addEventListener('DOMContentLoaded', async function () {
           </div>
         `;
 
-        // Tải danh sách các bản ghi từ DB
+        // Tải danh sách các bản ghi & phần cô sửa từ DB
         const resolveLessonStrict = (rawPath) => (
           window.Student && typeof window.Student.getRecordingPlayUrlStrict === 'function'
             ? window.Student.getRecordingPlayUrlStrict(rawPath)
@@ -1691,35 +1696,110 @@ document.addEventListener('DOMContentLoaded', async function () {
           if (!takesContainer) return;
           try {
             const lookupRecId = sub.recording_id || sub.id;
-            let takes = lookupRecId ? await window.Student.getSubmissionRecordings(lookupRecId) : [];
+            const [rawTakes, corrData] = await Promise.all([
+              lookupRecId ? window.Student.getSubmissionRecordings(lookupRecId) : Promise.resolve([]),
+              (isGraded && lookupRecId && window.Student && typeof window.Student.getRecordingSubmissionCorrections === 'function')
+                ? window.Student.getRecordingSubmissionCorrections(lookupRecId)
+                : Promise.resolve({ corrections_count: 0, overall: null, takes: {} })
+            ]);
+            let takes = rawTakes;
             if ((!takes || takes.length === 0) && sub.audio_url) {
               takes = [{ id: 'default', position: 1, storage_path: sub.audio_url, duration_seconds: 0 }];
             }
+
+            const overallCorr = (corrData && corrData.overall && corrData.overall.has_correction) ? corrData.overall : null;
+            const overallBox = speakingPrevSubmissionInfo.querySelector('#lesson-speaking-overall-box');
+            const overallBadgeSlot = speakingPrevSubmissionInfo.querySelector('#lesson-speaking-overall-corr-badge');
+            const scoreDiffSlot = speakingPrevSubmissionInfo.querySelector('#lesson-speaking-score-diff-slot');
+            if (overallCorr) {
+              if (overallBox) {
+                overallBox.classList.add('corr-item-highlight');
+                overallBox.setAttribute('data-has-correction', '1');
+              }
+              if (overallBadgeSlot) {
+                overallBadgeSlot.innerHTML = `<span class="corr-badge-pill">✏️ Cô đã sửa</span>${overallCorr.voice_changed ? ' <span class="corr-badge-voice">🎙️ Có giọng nói mới</span>' : ''}`;
+              }
+              if (scoreDiffSlot && overallCorr.score_changed && overallCorr.old_score !== null && overallCorr.new_score !== null) {
+                scoreDiffSlot.innerHTML = `<span class="corr-score-diff">${overallCorr.old_score} → ${overallCorr.new_score}/100</span>`;
+              }
+            }
+
             if (!takes || takes.length === 0) {
               takesContainer.innerHTML = `<div style="font-size: 12px; color: var(--text-muted); font-style: italic;">Không có bản ghi âm.</div>`;
-              return;
-            }
-            takesContainer.innerHTML = takes.map((t, idx) => `
-              <div style="display: flex; flex-direction: column; gap: 6px; background: var(--bg-subtle); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <strong style="font-size: 13px;">🎙️ Bản ghi ${Number(t.position) || idx + 1}</strong>
-                  ${t.duration_seconds > 0 ? `<span style="font-size: 11px; color: var(--text-muted);">(${formatDuration(t.duration_seconds)})</span>` : ''}
-                </div>
-                <div class="rec-player-slot" data-rp-key="student_lesson:take:${escapeHtmlSafe(assign.id)}:${escapeHtmlSafe(t.id || idx)}" data-url="${escapeHtmlSafe(t.storage_path || '')}" data-mime="${escapeHtmlSafe(t.mime_type || '')}" data-dur="${Number(t.duration_seconds || 0)}"></div>
-              </div>
-            `).join('');
+            } else {
+              const takesCorrMap = (corrData && corrData.takes) ? corrData.takes : {};
+              takesContainer.innerHTML = takes.map((t, idx) => {
+                const tCorr = (t.id && takesCorrMap[t.id]) ? takesCorrMap[t.id] : null;
+                const hasTakeCorr = Boolean(tCorr && tCorr.has_correction);
+                const takeNote = String((t.teacher_note || (tCorr && tCorr.note) || '')).trim();
+                return `
+                  <div class="corr-speaking-take-card${hasTakeCorr ? ' corr-item-highlight' : ''}" data-corr-part="${escapeHtmlSafe(t.id || '')}" data-has-correction="${hasTakeCorr ? '1' : '0'}" style="display: flex; flex-direction: column; gap: 6px; background: var(--bg-subtle); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                      <strong style="font-size: 13px;">🎙️ Bản ghi ${Number(t.position) || idx + 1}</strong>
+                      ${t.duration_seconds > 0 ? `<span style="font-size: 11px; color: var(--text-muted);">(${formatDuration(t.duration_seconds)})</span>` : ''}
+                      ${hasTakeCorr ? '<span class="corr-badge-pill">✏️ Cô đã sửa</span>' : ''}
+                    </div>
+                    <div class="rec-player-slot" data-rp-key="student_lesson:take:${escapeHtmlSafe(assign.id)}:${escapeHtmlSafe(t.id || idx)}" data-url="${escapeHtmlSafe(t.storage_path || '')}" data-mime="${escapeHtmlSafe(t.mime_type || '')}" data-dur="${Number(t.duration_seconds || 0)}"></div>
+                    ${takeNote ? `<div class="corr-teacher-note-box"><span class="corr-teacher-note-label">✏️ Cô ghi:</span> <span class="corr-teacher-note-text">${escapeHtmlSafe(takeNote)}</span></div>` : ''}
+                  </div>
+                `;
+              }).join('');
 
-            takesContainer.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
-              if (!window.RecordingPlayer) return;
-              window.RecordingPlayer.createRecordingPlayer(slot, {
-                trackKey: slot.dataset.rpKey,
-                scope: 'lesson-speaking',
-                rawPath: slot.dataset.url,
-                mimeType: slot.dataset.mime || '',
-                initialDuration: parseFloat(slot.dataset.dur || '0') || 0,
-                resolveUrl: resolveLessonStrict
+              takesContainer.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
+                if (!window.RecordingPlayer) return;
+                window.RecordingPlayer.createRecordingPlayer(slot, {
+                  trackKey: slot.dataset.rpKey,
+                  scope: 'lesson-speaking',
+                  rawPath: slot.dataset.url,
+                  mimeType: slot.dataset.mime || '',
+                  initialDuration: parseFloat(slot.dataset.dur || '0') || 0,
+                  resolveUrl: resolveLessonStrict
+                });
               });
-            });
+            }
+
+            const corrCount = Number((corrData && corrData.corrections_count) || 0);
+            const filterSlot = speakingPrevSubmissionInfo.querySelector('#lesson-speaking-corr-filter-slot');
+            if (filterSlot && corrCount > 0) {
+              filterSlot.innerHTML = `
+                <div class="corr-filter-bar" role="group" aria-label="Lọc phần cô đã sửa">
+                  <button type="button" class="corr-filter-btn is-active" data-rec-corr-filter="all" aria-pressed="true">Xem tất cả</button>
+                  <button type="button" class="corr-filter-btn" data-rec-corr-filter="corrected" aria-pressed="false">✏️ Chỉ xem phần cô sửa (${corrCount})</button>
+                </div>
+              `;
+              const fBtns = filterSlot.querySelectorAll('[data-rec-corr-filter]');
+              fBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                  const mode = btn.getAttribute('data-rec-corr-filter');
+                  fBtns.forEach(b => {
+                    const active = b === btn;
+                    b.classList.toggle('is-active', active);
+                    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+                  });
+                  speakingPrevSubmissionInfo.querySelectorAll('[data-corr-part]').forEach(partEl => {
+                    const isC = partEl.getAttribute('data-has-correction') === '1';
+                    partEl.style.display = (mode === 'corrected' && !isC) ? 'none' : '';
+                  });
+                });
+              });
+            }
+
+            const fPart = focusOpts && focusOpts.focusPartId ? String(focusOpts.focusPartId) : '';
+            const fType = focusOpts && focusOpts.focusPartType ? String(focusOpts.focusPartType) : '';
+            if (fPart || fType === 'overall') {
+              const targetKey = (fType === 'overall') ? 'overall' : fPart;
+              const targetEl = speakingPrevSubmissionInfo.querySelector(`[data-corr-part="${CSS && CSS.escape ? CSS.escape(targetKey) : targetKey}"]`)
+                || speakingPrevSubmissionInfo.querySelector('.corr-item-highlight');
+              if (targetEl) {
+                setTimeout(() => {
+                  try {
+                    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    targetEl.classList.add('corr-focus-pulse');
+                    setTimeout(() => targetEl.classList.remove('corr-focus-pulse'), 2800);
+                  } catch (_) {}
+                }, 140);
+              }
+            }
           } catch (e) {
             takesContainer.innerHTML = `<div style="font-size: 12px; color: var(--danger);">Không thể tải danh sách bản ghi: ${escapeHtmlSafe(e && e.message ? e.message : String(e || 'Lỗi không xác định'))}</div>`;
           }
