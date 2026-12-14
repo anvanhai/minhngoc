@@ -569,34 +569,55 @@ window.Student = (function () {
     return data;
   }
 
-  async function getDictationAudioSignedUrl(audioPath, { forceRefresh = false } = {}) {
+  async function getDictationAudioSignedUrlMeta(audioPath, { forceRefresh = false, ttlSec = 180 } = {}) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
     const cleanPath = String(audioPath || '').trim();
     if (!cleanPath) {
-      throw new Error('Câu hỏi chưa có file âm thanh.');
+      const e = new Error('Câu hỏi chưa có file âm thanh.');
+      e.httpStatus = 404;
+      throw e;
     }
+
+    const helper = window.CustomAssignmentShared && window.CustomAssignmentShared.DictationAudioHelper;
+    const effectiveTtl = Math.max(5, parseInt(ttlSec, 10) || 180);
 
     if (!forceRefresh && studentDictationAudioCache.has(cleanPath)) {
       const cached = studentDictationAudioCache.get(cleanPath);
-      if (cached && cached.url && cached.expiresAt > Date.now() + 20000) {
-        return cached.url;
+      const stale = helper
+        ? helper.shouldProactivelyRefresh(cached.createdAt, cached.ttlSec)
+        : (!cached || !cached.expiresAt || cached.expiresAt <= Date.now() + 20000);
+      if (cached && cached.url && !stale) {
+        return cached;
       }
     }
 
-    const { data, error } = await db.storage
-      .from('dictation-audio')
-      .createSignedUrl(cleanPath, 180);
-
-    if (error || !data || !data.signedUrl) {
-      throw (error || new Error('Không tạo được liên kết phát âm thanh.'));
+    let meta;
+    if (helper && typeof helper.createFreshSignedUrl === 'function') {
+      meta = await helper.createFreshSignedUrl(db, 'dictation-audio', cleanPath, { ttlSec: effectiveTtl });
+    } else {
+      const { data, error } = await db.storage
+        .from('dictation-audio')
+        .createSignedUrl(cleanPath, effectiveTtl);
+      if (error || !data || !data.signedUrl) {
+        throw (error || new Error('Không tạo được liên kết phát âm thanh.'));
+      }
+      const createdAt = Date.now();
+      meta = {
+        url: data.signedUrl,
+        createdAt,
+        expiresAt: createdAt + effectiveTtl * 1000,
+        ttlSec: effectiveTtl
+      };
     }
 
-    studentDictationAudioCache.set(cleanPath, {
-      url: data.signedUrl,
-      expiresAt: Date.now() + 180 * 1000
-    });
-    return data.signedUrl;
+    studentDictationAudioCache.set(cleanPath, meta);
+    return meta;
+  }
+
+  async function getDictationAudioSignedUrl(audioPath, opts = {}) {
+    const meta = await getDictationAudioSignedUrlMeta(audioPath, opts);
+    return meta ? meta.url : '';
   }
 
   /**
@@ -1336,6 +1357,7 @@ window.Student = (function () {
     getCustomAttemptResult,
     registerDictationPlay,
     getDictationAudioSignedUrl,
+    getDictationAudioSignedUrlMeta,
     uploadRecordingAudio,
     submitSpeakingAssignment,
     getSubmissionRecordings,

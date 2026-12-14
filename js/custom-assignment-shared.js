@@ -2074,6 +2074,318 @@
     return generated;
   }
 
+  // ===========================================================================
+  // TRỢ LÝ TẢI ÂM THANH NGHE VIẾT BỀN VỮNG (BLOB-FIRST + PROACTIVE/REACTIVE REFRESH)
+  // ===========================================================================
+  function inferAudioMimeFromPath(pathStr) {
+    const clean = safeStr(pathStr, '').split('?')[0].toLowerCase();
+    if (clean.endsWith('.mp3')) return 'audio/mpeg';
+    if (clean.endsWith('.m4a') || clean.endsWith('.mp4')) return 'audio/mp4';
+    if (clean.endsWith('.wav')) return 'audio/wav';
+    if (clean.endsWith('.ogg')) return 'audio/ogg';
+    if (clean.endsWith('.webm')) return 'audio/webm';
+    if (clean.endsWith('.aac')) return 'audio/aac';
+    return '';
+  }
+
+  function extractHttpStatus(err) {
+    if (!err || typeof err !== 'object') return 0;
+    const raw = err.httpStatus ?? err.status ?? err.statusCode ?? (err.originalError && (err.originalError.status || err.originalError.statusCode));
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function isAuthLikeError(err, httpStatus = 0) {
+    const st = httpStatus || extractHttpStatus(err);
+    const msg = String((err && err.message) || err || '').toLowerCase();
+    if (st === 401) return true;
+    return (
+      msg.includes('jwt expired') ||
+      msg.includes('invalid jwt') ||
+      msg.includes('token is expired') ||
+      msg.includes('auth session missing') ||
+      msg.includes('invalid refresh token') ||
+      msg.includes('refresh_token_not_found') ||
+      msg.includes('session_not_found')
+    );
+  }
+
+  function isPermissionOrMissingError(err, httpStatus = 0) {
+    const st = httpStatus || extractHttpStatus(err);
+    const msg = String((err && err.message) || err || '').toLowerCase();
+    if (st === 404) return true;
+    if (st === 403 && !isAuthLikeError(err, st)) return true;
+    return (
+      msg.includes('object not found') ||
+      msg.includes('not found') ||
+      msg.includes('row-level security') ||
+      msg.includes('violates row-level security') ||
+      msg.includes('not authorized') ||
+      msg.includes('permission denied')
+    );
+  }
+
+  function isNetworkLikeError(err, httpStatus = 0, mediaErrorCode = 0, isOffline = false) {
+    if (isOffline) return true;
+    if (mediaErrorCode === 2) return true; // MEDIA_ERR_NETWORK
+    const msg = String((err && err.message) || err || '').toLowerCase();
+    const name = String((err && err.name) || '');
+    if (name === 'AbortError' || name === 'TypeError') {
+      if (name === 'AbortError' || msg.includes('fetch') || msg.includes('network') || msg.includes('load failed')) {
+        return true;
+      }
+    }
+    return (
+      msg.includes('failed to fetch') ||
+      msg.includes('networkerror') ||
+      msg.includes('network error') ||
+      msg.includes('err_internet_disconnected') ||
+      msg.includes('load failed') ||
+      msg.includes('timed out') ||
+      msg.includes('timeout')
+    );
+  }
+
+  function classifyAudioError({ err = null, httpStatus = 0, mediaErrorCode = 0, isOffline = false, isBlob = false } = {}) {
+    const st = httpStatus || extractHttpStatus(err);
+    const offline = Boolean(isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false));
+    const errName = String((err && err.name) || '');
+
+    if (offline || isNetworkLikeError(err, st, mediaErrorCode, offline)) {
+      return {
+        kind: 'network',
+        retryable: true,
+        httpStatus: st,
+        mediaErrorCode,
+        message: 'Mất kết nối mạng, đang thử lại...',
+        finalMessage: 'Mất kết nối mạng, đang thử lại... Kiểm tra mạng rồi bấm Thử lại.'
+      };
+    }
+
+    if (isAuthLikeError(err, st)) {
+      return {
+        kind: 'auth',
+        retryable: false,
+        httpStatus: st,
+        mediaErrorCode,
+        message: 'Phiên đăng nhập hết hạn, hãy tải lại trang; bài làm của bạn đã được lưu',
+        finalMessage: 'Phiên đăng nhập hết hạn, hãy tải lại trang; bài làm của bạn đã được lưu'
+      };
+    }
+
+    if (isPermissionOrMissingError(err, st)) {
+      return {
+        kind: 'permission',
+        retryable: false,
+        httpStatus: st,
+        mediaErrorCode,
+        message: 'Không có quyền nghe file này, hãy báo giáo viên',
+        finalMessage: 'Không có quyền nghe file này, hãy báo giáo viên'
+      };
+    }
+
+    if (
+      mediaErrorCode === 3 || // MEDIA_ERR_DECODE
+      (mediaErrorCode === 4 && isBlob) || // MEDIA_ERR_SRC_NOT_SUPPORTED trên Blob hợp lệ -> định dạng không hỗ trợ
+      errName === 'NotSupportedError'
+    ) {
+      return {
+        kind: 'unsupported',
+        retryable: false,
+        httpStatus: st,
+        mediaErrorCode,
+        message: 'Trình duyệt chưa phát được định dạng này',
+        finalMessage: 'Trình duyệt chưa phát được định dạng này'
+      };
+    }
+
+    return {
+      kind: 'generic',
+      retryable: true,
+      httpStatus: st,
+      mediaErrorCode,
+      message: 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.',
+      finalMessage: 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.'
+    };
+  }
+
+  async function ensureFreshSession(db, { forceRefresh = false, minTtlSec = 60 } = {}) {
+    if (!db || !db.auth) return { ok: true, refreshed: false, session: null };
+    try {
+      let session = null;
+      if (typeof db.auth.getSession === 'function') {
+        const res = await db.auth.getSession();
+        session = res && res.data ? res.data.session : null;
+      }
+      const nowMs = Date.now();
+      const expMs = (session && Number.isFinite(Number(session.expires_at)))
+        ? Number(session.expires_at) * 1000
+        : 0;
+      const expiringSoon = !session || (expMs > 0 && (expMs - nowMs) <= minTtlSec * 1000);
+
+      if ((forceRefresh || expiringSoon) && typeof db.auth.refreshSession === 'function') {
+        const refRes = await db.auth.refreshSession();
+        if (refRes && refRes.error) {
+          console.error('[DictationAudio] refreshSession thất bại:', {
+            status: extractHttpStatus(refRes.error),
+            message: refRes.error.message || String(refRes.error)
+          });
+          return { ok: false, refreshed: false, session: null, error: refRes.error };
+        }
+        const nextSession = refRes && refRes.data ? refRes.data.session : null;
+        return { ok: Boolean(nextSession), refreshed: true, session: nextSession, error: nextSession ? null : new Error('Auth session missing') };
+      }
+      return { ok: true, refreshed: false, session };
+    } catch (err) {
+      console.error('[DictationAudio] Lỗi kiểm tra phiên đăng nhập:', err);
+      return { ok: false, refreshed: false, session: null, error: err };
+    }
+  }
+
+  function shouldProactivelyRefresh(createdAt, ttlSec, nowMs = Date.now()) {
+    const c = Number(createdAt || 0);
+    const ttl = Number(ttlSec || 0);
+    if (!c || !ttl || ttl <= 0) return true;
+    return (nowMs - c) >= (ttl * 1000 * 0.6);
+  }
+
+  async function createFreshSignedUrl(db, bucket, cleanPath, { ttlSec = 180, forceSessionRefresh = false } = {}) {
+    if (!db || !db.storage) {
+      throw new Error('Database chưa kết nối');
+    }
+    const safePath = safeStr(cleanPath, '');
+    if (!safePath) {
+      const e = new Error('Câu hỏi chưa có file âm thanh.');
+      e.httpStatus = 404;
+      throw e;
+    }
+
+    const effectiveTtl = Math.max(5, parseInt(ttlSec, 10) || 180);
+
+    // Đảm bảo phiên đăng nhập còn hạn ít nhất 60 giây trước khi xin signed URL
+    const sessCheck = await ensureFreshSession(db, { forceRefresh: forceSessionRefresh, minTtlSec: 60 });
+    if (!sessCheck.ok && sessCheck.error && isAuthLikeError(sessCheck.error)) {
+      const authErr = new Error(sessCheck.error.message || 'JWT expired');
+      authErr.httpStatus = 401;
+      throw authErr;
+    }
+
+    const requestOnce = async () => {
+      const { data, error } = await db.storage.from(bucket).createSignedUrl(safePath, effectiveTtl);
+      if (error || !data || !data.signedUrl) {
+        const errObj = error || new Error('Không tạo được liên kết phát âm thanh.');
+        if (!errObj.httpStatus) errObj.httpStatus = extractHttpStatus(errObj);
+        throw errObj;
+      }
+      const createdAt = Date.now();
+      return {
+        url: data.signedUrl,
+        createdAt,
+        expiresAt: createdAt + effectiveTtl * 1000,
+        ttlSec: effectiveTtl
+      };
+    };
+
+    try {
+      return await requestOnce();
+    } catch (firstErr) {
+      const st = extractHttpStatus(firstErr);
+      if (!forceSessionRefresh && isAuthLikeError(firstErr, st)) {
+        console.warn('[DictationAudio] createSignedUrl gặp lỗi phiên, tự làm mới phiên 1 lần...', { status: st, message: firstErr.message });
+        const refRes = await ensureFreshSession(db, { forceRefresh: true, minTtlSec: 60 });
+        if (refRes.ok) {
+          return await requestOnce();
+        }
+        const authErr = new Error((refRes.error && refRes.error.message) || firstErr.message || 'JWT expired');
+        authErr.httpStatus = 401;
+        throw authErr;
+      }
+      console.error('[DictationAudio] createSignedUrl thất bại:', {
+        bucket,
+        path: safePath,
+        httpStatus: st,
+        message: firstErr && firstErr.message
+      });
+      throw firstErr;
+    }
+  }
+
+  async function loadAudioAsBlobUrl(signedUrl, { mimeHint = '', pathHint = '', timeoutMs = 25000, signal = null, fetchImpl = null } = {}) {
+    const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!doFetch) {
+      throw new Error('Trình duyệt không hỗ trợ fetch');
+    }
+    const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    let timerId = null;
+    let onExternalAbort = null;
+    if (controller) {
+      if (timeoutMs > 0) {
+        timerId = setTimeout(() => {
+          try { controller.abort(); } catch (_) {}
+        }, timeoutMs);
+      }
+      if (signal) {
+        if (signal.aborted) {
+          try { controller.abort(); } catch (_) {}
+        } else {
+          onExternalAbort = () => { try { controller.abort(); } catch (_) {} };
+          signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+    }
+
+    try {
+      const res = await doFetch(signedUrl, {
+        credentials: 'omit',
+        signal: controller ? controller.signal : undefined
+      });
+      if (!res || !res.ok) {
+        const st = res ? Number(res.status || 0) : 0;
+        const err = new Error(`HTTP ${st || 'ERROR'}`);
+        err.httpStatus = st;
+        console.error('[DictationAudio] Tải Blob âm thanh thất bại:', { httpStatus: st, urlPrefix: String(signedUrl || '').slice(0, 80) });
+        throw err;
+      }
+      const rawBlob = await res.blob();
+      if (!rawBlob || rawBlob.size === 0) {
+        const emptyErr = new Error('File âm thanh rỗng (0 byte)');
+        emptyErr.httpStatus = 404;
+        throw emptyErr;
+      }
+      const rawType = safeStr(rawBlob.type, '');
+      const resolvedMime = (rawType && rawType !== 'application/octet-stream')
+        ? rawType
+        : (safeStr(mimeHint, '') || inferAudioMimeFromPath(pathHint) || 'audio/mpeg');
+      const finalBlob = (rawType === resolvedMime || typeof Blob === 'undefined')
+        ? rawBlob
+        : new Blob([rawBlob], { type: resolvedMime });
+      const blobUrl = URL.createObjectURL(finalBlob);
+      return {
+        blobUrl,
+        mimeType: resolvedMime,
+        size: finalBlob.size
+      };
+    } finally {
+      if (timerId) clearTimeout(timerId);
+      if (signal && onExternalAbort) {
+        try { signal.removeEventListener('abort', onExternalAbort); } catch (_) {}
+      }
+    }
+  }
+
+  const DictationAudioHelper = {
+    inferAudioMimeFromPath,
+    extractHttpStatus,
+    isAuthLikeError,
+    isPermissionOrMissingError,
+    isNetworkLikeError,
+    classifyAudioError,
+    ensureFreshSession,
+    shouldProactivelyRefresh,
+    createFreshSignedUrl,
+    loadAudioAsBlobUrl
+  };
+
   const CustomAssignmentShared = {
     MAX_QUESTIONS,
     LIMITS,
@@ -2103,7 +2415,8 @@
     shuffleArray,
     gradeQuestionClientPreview,
     pickSmartDistractors,
-    generateQuickQuestions
+    generateQuickQuestions,
+    DictationAudioHelper
   };
 
   if (typeof module !== 'undefined' && module.exports) {

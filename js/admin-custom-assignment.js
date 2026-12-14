@@ -588,7 +588,7 @@ window.AdminCustomAssignment = (function () {
           ${audioPath ? `
             <div class="ca-dict-audio-bar">
               ${signedUrl
-                ? `<audio controls preload="metadata" src="${shared.escapeHtml(signedUrl)}"></audio>`
+                ? `<audio controls preload="metadata" class="ca-dict-admin-audio" data-audio-path="${shared.escapeHtml(audioPath)}" src="${shared.escapeHtml(signedUrl)}"></audio>`
                 : `<button type="button" class="btn btn-outline btn-sm ca-dict-load-preview" data-idx="${idx}">▶️ Nạp trình nghe thử</button>`}
               ${!state.questionsLocked ? `
                 <button type="button" class="btn btn-outline btn-sm ca-dict-pick-btn" data-idx="${idx}" ${isUploading ? 'disabled' : ''}>🔄 Thay file</button>
@@ -1494,6 +1494,32 @@ window.AdminCustomAssignment = (function () {
       b.textContent = '⏳ Đang nạp...';
       void loadSignedUrlForDictationQuestion(q, i);
     }));
+
+    // Tự động làm mới signed URL khi trình nghe thử phía giáo viên gặp lỗi hết hạn
+    scope.querySelectorAll('.ca-dict-admin-audio').forEach(audioEl => {
+      audioEl.addEventListener('error', async () => {
+        if (audioEl.dataset.retried === '1') return;
+        const ap = audioEl.dataset.audioPath;
+        if (!ap || !window.Admin || typeof window.Admin.getDictationAudioPlayUrl !== 'function') return;
+        audioEl.dataset.retried = '1';
+        const resumeAt = Number(audioEl.currentTime || 0);
+        try {
+          const freshUrl = await window.Admin.getDictationAudioPlayUrl(ap, { forceRefresh: true });
+          if (freshUrl) {
+            state.dictAudioUrlMap.set(ap, freshUrl);
+            audioEl.src = freshUrl;
+            audioEl.addEventListener('loadedmetadata', () => {
+              if (resumeAt > 0) {
+                try { audioEl.currentTime = resumeAt; } catch (_) {}
+              }
+            }, { once: true });
+            audioEl.load();
+          }
+        } catch (err) {
+          console.error('[DictationAudio] Làm mới audio nghe thử giáo viên thất bại:', err);
+        }
+      });
+    });
 
     scope.querySelectorAll('.ca-dict-pick-btn').forEach(b => b.addEventListener('click', () => {
       const i = parseInt(b.dataset.idx, 10);
