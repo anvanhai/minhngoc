@@ -8,7 +8,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Chi tiết Lớp học — Admin Minh Ngọc HSK</title>
-  <link rel="stylesheet" href="../css/style.css?v=8.5">
+  <link rel="stylesheet" href="../css/style.css?v=8.6">
   <script>
     (function () {
       try {
@@ -281,8 +281,7 @@
           <div>
             <h3 class="card-title" style="margin-bottom: 3px;">🎯 Tiến độ bài ôn cuối bài</h3>
             <p class="lrm-subtitle" id="lrm-subtitle">
-              Theo dõi nhanh học viên nào đã học từ mới, đã làm bài ôn cuối bài hoặc hoàn thành theo từng bài đã mở của
-              lớp.
+              Theo dõi tách bạch <strong>Bài ôn cuối bài</strong> và <strong>Quiz từ vựng</strong> theo từng bài đã mở của lớp. Bài chưa có bài ôn không tính là học viên chậm.
             </p>
           </div>
           <div class="lrm-header-actions">
@@ -325,6 +324,14 @@
               placeholder="Tìm tên hoặc @username...">
           </div>
           <div class="lrm-filter-item">
+            <label for="lrm-filter-display" class="lrm-filter-label">Hiển thị</label>
+            <select id="lrm-filter-display" class="form-control lrm-select">
+              <option value="review" selected>🎯 Bài ôn cuối bài</option>
+              <option value="quiz">📝 Quiz từ vựng</option>
+              <option value="both">🎯 + 📝 Cả hai</option>
+            </select>
+          </div>
+          <div class="lrm-filter-item">
             <label for="lrm-filter-lesson" class="lrm-filter-label">Lọc theo bài</label>
             <select id="lrm-filter-lesson" class="form-control lrm-select">
               <option value="all">Tất cả bài đã mở</option>
@@ -334,32 +341,33 @@
             <label for="lrm-filter-status" class="lrm-filter-label">Trạng thái</label>
             <select id="lrm-filter-status" class="form-control lrm-select">
               <option value="all">Tất cả trạng thái</option>
-              <option value="behind">⚠️ Chậm tiến độ lớp</option>
-              <option value="not_reviewed">Chưa làm bài ôn</option>
-              <option value="not_started">Chưa học</option>
-              <option value="vocab_only">Đã học từ mới</option>
-              <option value="reviewed">Đã làm bài ôn (chưa đạt)</option>
-              <option value="completed">Hoàn thành</option>
+              <option value="behind">⚠️ Chậm bài ôn</option>
+              <option value="not_done">○ Chưa làm bài ôn</option>
+              <option value="passed">✓ Đã đạt bài ôn</option>
+              <option value="attempted">◐ Đã làm bài ôn (chưa đạt)</option>
+              <option value="no_review">⊘ Bài chưa có bài ôn</option>
+              <option value="quiz_passed">📝 Đã đạt Quiz từ vựng</option>
+              <option value="quiz_not_done">📝 Chưa làm Quiz từ vựng</option>
             </select>
           </div>
           <div class="lrm-filter-item">
             <label for="lrm-sort-select" class="lrm-filter-label">Sắp xếp</label>
             <select id="lrm-sort-select" class="form-control lrm-select">
-              <option value="behind_desc">Chậm nhất trước</option>
+              <option value="behind_desc">Chậm bài ôn trước</option>
               <option value="name_asc">Tên (A → Z)</option>
-              <option value="reviewed_desc">Đã ôn nhiều nhất</option>
-              <option value="reviewed_asc">Đã ôn ít nhất</option>
+              <option value="reviewed_desc">Đã làm bài ôn nhiều nhất</option>
+              <option value="reviewed_asc">Đã làm bài ôn ít nhất</option>
             </select>
           </div>
         </div>
 
         <!-- Chú thích màu & ký hiệu -->
-        <div class="lrm-legend" aria-label="Chú thích trạng thái">
-          <span class="lrm-legend-chip is-completed">✓ Hoàn thành</span>
-          <span class="lrm-legend-chip is-reviewed">◐ Đã làm bài ôn</span>
-          <span class="lrm-legend-chip is-vocab">📖 Đã học từ mới</span>
-          <span class="lrm-legend-chip is-empty">— Chưa học</span>
-          <span class="lrm-legend-chip is-behind">⚠️ Chậm tiến độ lớp</span>
+        <div id="lrm-legend" class="lrm-legend" aria-label="Chú thích trạng thái">
+          <span class="lrm-legend-chip is-completed">✓ Đã đạt bài ôn</span>
+          <span class="lrm-legend-chip is-reviewed">◐ Đã làm (chưa đạt)</span>
+          <span class="lrm-legend-chip is-not-done">○ Chưa làm bài ôn</span>
+          <span class="lrm-legend-chip is-no-review">⊘ Chưa có bài ôn</span>
+          <span class="lrm-legend-chip is-behind">⚠️ Chậm bài ôn</span>
         </div>
 
         <!-- Nội dung ma trận / thẻ -->
@@ -1874,8 +1882,7 @@
   <script src="../js/custom-assignment-shared.js?v=1.8"></script>
   <script src="../js/student-custom-assignment.js?v=2.0"></script>
   <script src="../js/admin-custom-assignment.js?v=2.2"></script>
-  <script src="../js/admin-lesson-review-matrix.js?v=1.0"></script>
-  <script src="../js/admin-lesson-review-matrix.js?v=1.0"></script>
+  <script src="../js/admin-lesson-review-matrix.js?v=1.1"></script>
   <script src="../js/admin-class-detail.js?v=9.7"></script>
 </body>
 

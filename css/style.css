@@ -9779,3 +9779,260 @@ body.stu-modal-open {
     justify-content: center;
   }
 }
+
+/* ============================================================================
+   MA TRẬN BÀI ÔN CUỐI BÀI — TÁCH BIỆT BÀI ÔN & QUIZ TỪ VỰNG (.lrm-* bổ sung)
+   ============================================================================ */
+.lrm-col-tag-row {
+  margin-top: 3px;
+  margin-bottom: 2px;
+}
+
+.lrm-col-src-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.lrm-col-src-tag.is-review {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+[data-theme="dark"] .lrm-col-src-tag.is-review {
+  background: #172554;
+  color: #bfdbfe;
+}
+
+.lrm-col-src-tag.is-quiz {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+[data-theme="dark"] .lrm-col-src-tag.is-quiz {
+  background: #2e1065;
+  color: #ddd6fe;
+}
+
+.lrm-col-src-tag.is-draft {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+[data-theme="dark"] .lrm-col-src-tag.is-draft {
+  background: #451a03;
+  color: #fde68a;
+}
+
+.lrm-col-src-tag.is-none {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+[data-theme="dark"] .lrm-col-src-tag.is-none {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.lrm-col-lesson.is-no-review-col {
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.lrm-col-rate-text.is-muted {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.lrm-col-rate-fill.is-quiz-fill {
+  background: #7c3aed;
+}
+
+[data-theme="dark"] .lrm-col-rate-fill.is-quiz-fill {
+  background: #a78bfa;
+}
+
+/* 3 trạng thái Bài ôn + Quiz tách biệt (WCAG AA >= 4.5:1 cả sáng lẫn tối) */
+.lrm-cell-btn.is-not-done,
+.lrm-card-pill.is-not-done,
+.lrm-legend-chip.is-not-done {
+  background: #fffbeb;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+[data-theme="dark"] .lrm-cell-btn.is-not-done,
+[data-theme="dark"] .lrm-card-pill.is-not-done,
+[data-theme="dark"] .lrm-legend-chip.is-not-done {
+  background: #451a03;
+  color: #fde68a;
+  border-color: #d97706;
+}
+
+.lrm-cell-btn.is-no-review,
+.lrm-card-pill.is-no-review,
+.lrm-legend-chip.is-no-review {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px dashed #94a3b8;
+}
+
+[data-theme="dark"] .lrm-cell-btn.is-no-review,
+[data-theme="dark"] .lrm-card-pill.is-no-review,
+[data-theme="dark"] .lrm-legend-chip.is-no-review {
+  background: #1e293b;
+  color: #cbd5e1;
+  border: 1px dashed #64748b;
+}
+
+.lrm-cell-btn.is-quiz-passed,
+.lrm-card-pill.is-quiz-passed,
+.lrm-legend-chip.is-quiz-passed {
+  background: #ede9fe;
+  color: #5b21b6;
+  border-color: #8b5cf6;
+}
+
+[data-theme="dark"] .lrm-cell-btn.is-quiz-passed,
+[data-theme="dark"] .lrm-card-pill.is-quiz-passed,
+[data-theme="dark"] .lrm-legend-chip.is-quiz-passed {
+  background: #2e1065;
+  color: #ddd6fe;
+  border-color: #a78bfa;
+}
+
+.lrm-cell-btn.is-quiz-attempted,
+.lrm-card-pill.is-quiz-attempted,
+.lrm-legend-chip.is-quiz-attempted {
+  background: #e0f2fe;
+  color: #075985;
+  border-color: #0284c7;
+}
+
+[data-theme="dark"] .lrm-cell-btn.is-quiz-attempted,
+[data-theme="dark"] .lrm-card-pill.is-quiz-attempted,
+[data-theme="dark"] .lrm-legend-chip.is-quiz-attempted {
+  background: #0c4a6e;
+  color: #e0f2fe;
+  border-color: #38bdf8;
+}
+
+.lrm-legend-chip.is-quiz-chip {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-color);
+}
+
+/* Chip phụ Quiz từ vựng bên trong ô Bài ôn */
+.lrm-cell-quiz-chip,
+.lrm-card-pill-quiz {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #ede9fe;
+  color: #5b21b6;
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .lrm-cell-quiz-chip,
+[data-theme="dark"] .lrm-card-pill-quiz {
+  background: #2e1065;
+  color: #ddd6fe;
+}
+
+.lrm-cell-quiz-chip.is-muted {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+[data-theme="dark"] .lrm-cell-quiz-chip.is-muted {
+  background: #334155;
+  color: #cbd5e1;
+}
+
+/* Dòng tổng kết dưới mỗi cột của ma trận */
+.lrm-foot-row td,
+.lrm-foot-row th {
+  border-top: 2px solid var(--border-color);
+  background: var(--bg-subtle);
+}
+
+.lrm-sticky-foot {
+  z-index: 4;
+  background: var(--bg-subtle);
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.lrm-foot-td {
+  padding: 7px 6px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-main);
+  vertical-align: middle;
+}
+
+.lrm-foot-td strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.lrm-foot-td span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.lrm-foot-muted {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.lrm-pending-no-review {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* Hai khối tách biệt trong hộp thoại chi tiết học viên */
+.lrm-detail-section {
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--bg-card);
+}
+
+.lrm-detail-section:last-child {
+  margin-bottom: 0;
+}
+
+.lrm-detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-main);
+  margin-bottom: 10px;
+}
+
+.lrm-detail-no-review-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-color);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
