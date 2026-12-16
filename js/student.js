@@ -74,18 +74,53 @@ window.Student = (function () {
 
     if (lessonError) throw lessonError;
 
-    // 2. Lấy tiến độ học bài của riêng học sinh này trong lớp
+    // 2. Lấy tiến độ học bài (Quiz + Từ vựng) & tiến độ Bài ôn cuối bài song song (không N+1)
     let progressMap = {};
-    if (studentId) {
-      const { data: progressList } = await db
-        .from('lesson_progress')
-        .select('*')
-        .eq('student_id', studentId)
-        .eq('class_id', classId);
+    let reviewConfigMap = {};
+    let reviewProgressMap = {};
+    const lessonIds = (lessons || []).map(l => l.id).filter(Boolean);
 
-      (progressList || []).forEach(p => {
-        progressMap[p.lesson_id] = p;
+    if (lessonIds.length > 0) {
+      const queries = [
+        db.from('lesson_reviews')
+          .select('lesson_id, is_published, pass_score_percent, total_questions, title')
+          .in('lesson_id', lessonIds)
+          .eq('is_published', true)
+      ];
+      if (studentId) {
+        queries.push(
+          db.from('lesson_progress')
+            .select('*')
+            .eq('student_id', studentId)
+            .eq('class_id', classId)
+        );
+        queries.push(
+          db.from('lesson_review_progress')
+            .select('lesson_id, is_completed, is_passed, best_score_percent, last_score_percent, attempts_count, first_completed_at, last_submitted_at, xp_awarded_total')
+            .eq('student_id', studentId)
+            .in('lesson_id', lessonIds)
+        );
+      }
+
+      const results = await Promise.all(queries);
+      const revCfgList = results[0] && !results[0].error ? (results[0].data || []) : [];
+      revCfgList.forEach(rc => {
+        if (rc && Number(rc.total_questions || 0) > 0) {
+          reviewConfigMap[rc.lesson_id] = rc;
+        }
       });
+
+      if (studentId) {
+        const progressList = results[1] && !results[1].error ? (results[1].data || []) : [];
+        progressList.forEach(p => {
+          progressMap[p.lesson_id] = p;
+        });
+
+        const revProgList = results[2] && !results[2].error ? (results[2].data || []) : [];
+        revProgList.forEach(rp => {
+          reviewProgressMap[rp.lesson_id] = rp;
+        });
+      }
     }
 
     // 3. Lấy danh sách bài được mở khóa thủ công bởi Admin (nếu có)
@@ -122,9 +157,23 @@ window.Student = (function () {
 
       previousCompleted = isCompleted;
 
+      const revCfg = reviewConfigMap[l.id] || null;
+      const revProg = reviewProgressMap[l.id] || null;
+      const reviewSummary = {
+        hasReview: Boolean(revCfg),
+        passScorePercent: revCfg ? Number(revCfg.pass_score_percent ?? 60) : 60,
+        totalQuestions: revCfg ? Number(revCfg.total_questions || 0) : 0,
+        attemptsCount: revProg ? Number(revProg.attempts_count || 0) : 0,
+        bestScorePercent: revProg ? Number(revProg.best_score_percent || 0) : 0,
+        lastScorePercent: revProg ? Number(revProg.last_score_percent || 0) : 0,
+        isPassed: revProg ? Boolean(revProg.is_passed) : false,
+        lastSubmittedAt: revProg ? (revProg.last_submitted_at || null) : null
+      };
+
       return {
         ...l,
         progress: prog,
+        reviewSummary,
         isCompleted,
         isUnlocked,
         isCurrent: l.order_index === classCurrentLessonOrder
@@ -278,6 +327,7 @@ window.Student = (function () {
     if (assignIds.length === 0) return assignments;
 
     let recByAssign = new Map();
+    let feedbackAudiosBySubId = new Map();
     try {
       const { data: recRows, error: recErr } = await db
         .from('recording_submissions')
@@ -289,13 +339,44 @@ window.Student = (function () {
       if (recErr) {
         console.warn('Không thể tải bổ sung recording_submissions cho học viên:', recErr);
       } else if (Array.isArray(recRows)) {
+        const recIds = [];
         recRows.forEach(r => {
           if (!r || !r.assignment_id) return;
+          if (r.id && !recIds.includes(r.id)) recIds.push(r.id);
           const prev = recByAssign.get(r.assignment_id);
           if (!prev || (prev.status !== 'graded' && r.status === 'graded')) {
             recByAssign.set(r.assignment_id, r);
           }
         });
+
+        // Tải danh sách nhiều file nhận xét giọng nói (bảng recording_feedback_audios) theo 1 truy vấn batch
+        if (recIds.length > 0) {
+          try {
+            const { data: fbAudioRows, error: fbAudioErr } = await db
+              .from('recording_feedback_audios')
+              .select('id, submission_id, position, storage_path, mime_type, duration_seconds, label')
+              .in('submission_id', recIds)
+              .order('position', { ascending: true });
+            if (!fbAudioErr && Array.isArray(fbAudioRows)) {
+              fbAudioRows.forEach(row => {
+                if (!row || !row.submission_id || !row.storage_path) return;
+                if (!feedbackAudiosBySubId.has(row.submission_id)) {
+                  feedbackAudiosBySubId.set(row.submission_id, []);
+                }
+                feedbackAudiosBySubId.get(row.submission_id).push({
+                  id: row.id,
+                  position: Number(row.position || 1),
+                  storage_path: String(row.storage_path).trim(),
+                  mime_type: (row.mime_type && String(row.mime_type).trim()) ? String(row.mime_type).trim() : 'audio/webm',
+                  duration_seconds: Math.max(0, Math.round(Number(row.duration_seconds || 0))),
+                  label: row.label ? String(row.label).trim() : ''
+                });
+              });
+            }
+          } catch (_) {
+            // Bỏ qua êm nếu bảng recording_feedback_audios chưa được chạy migration
+          }
+        }
       }
     } catch (e) {
       console.warn('Lỗi enrichAssignmentsWithRecordingFeedback:', e);
@@ -336,6 +417,22 @@ window.Student = (function () {
           if (rec.score !== null && rec.score !== undefined) merged.score = rec.score;
           merged.graded_at = merged.graded_at || rec.graded_at || null;
         }
+      }
+
+      const subAudioRows = rec ? (feedbackAudiosBySubId.get(rec.id) || []) : [];
+      if (subAudioRows.length > 0) {
+        merged.feedback_audios = [...subAudioRows].sort((x, y) => x.position - y.position);
+      } else if (merged.teacher_audio_url && String(merged.teacher_audio_url).trim()) {
+        merged.feedback_audios = [{
+          id: 'legacy-voice',
+          position: 1,
+          storage_path: String(merged.teacher_audio_url).trim(),
+          mime_type: merged.teacher_audio_mime || 'audio/webm',
+          duration_seconds: Math.max(0, Math.round(Number(merged.teacher_audio_duration || 0))),
+          label: ''
+        }];
+      } else {
+        merged.feedback_audios = [];
       }
 
       const nextStatus = merged.status || a.userStatus;
@@ -1214,15 +1311,56 @@ window.Student = (function () {
     return data;
   }
 
-  async function submitLessonReview(lessonId, answers = {}) {
+  async function submitLessonReview(lessonId, answers = {}, options = {}) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
-    const { data, error } = await db.rpc('submit_lesson_review', {
-      p_lesson_id: lessonId,
-      p_answers: answers || {}
-    });
-    if (error) throw error;
-    return data;
+    const clientSubmissionId = options && options.clientSubmissionId ? String(options.clientSubmissionId) : null;
+    const timeoutMs = Math.max(3000, Number(options && options.timeoutMs) || 10000);
+
+    const invokeRpc = async () => {
+      const params = {
+        p_lesson_id: lessonId,
+        p_answers: answers || {}
+      };
+      if (clientSubmissionId) {
+        params.p_client_submission_id = clientSubmissionId;
+      }
+
+      let { data, error } = await db.rpc('submit_lesson_review', params);
+      if (error && clientSubmissionId) {
+        const code = String(error.code || '');
+        const msg = String(error.message || '');
+        if (code === 'PGRST202' || msg.includes('p_client_submission_id')) {
+          const fb = await db.rpc('submit_lesson_review', {
+            p_lesson_id: lessonId,
+            p_answers: answers || {}
+          });
+          data = fb.data;
+          error = fb.error;
+        }
+      }
+      if (error) throw error;
+      if (!data || typeof data !== 'object') {
+        throw new Error('Máy chủ không trả về dữ liệu điểm bài ôn.');
+      }
+      return data;
+    };
+
+    let timerId = null;
+    try {
+      return await Promise.race([
+        invokeRpc(),
+        new Promise((_, reject) => {
+          timerId = setTimeout(() => {
+            const timeoutErr = new Error('Máy chủ phản hồi chậm quá 10 giây. Câu trả lời của bạn vẫn được giữ nguyên — hãy bấm Thử lại!');
+            timeoutErr.code = 'TIMEOUT';
+            reject(timeoutErr);
+          }, timeoutMs);
+        })
+      ]);
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
   }
 
   async function getLessonReviewAudioUrl(pathOrUrl) {
@@ -1265,11 +1403,12 @@ window.Student = (function () {
         total_pending: Number(payload.total_pending || 0),
         total_unread: Number(payload.total_unread || 0),
         unread_assignment_ids: Array.isArray(payload.unread_assignment_ids) ? payload.unread_assignment_ids : [],
+        unread_lesson_ids: Array.isArray(payload.unread_lesson_ids) ? payload.unread_lesson_ids : [],
         unread_corrections_by_assignment: corrMap
       };
     } catch (err) {
       if (isMissingNotifRpcError(err)) {
-        return { items: [], total_pending: 0, total_unread: 0, unread_assignment_ids: [], unread_corrections_by_assignment: {}, unavailable: true };
+        return { items: [], total_pending: 0, total_unread: 0, unread_assignment_ids: [], unread_lesson_ids: [], unread_corrections_by_assignment: {}, unavailable: true };
       }
       throw err;
     }
@@ -1316,14 +1455,26 @@ window.Student = (function () {
     }
   }
 
-  async function markNotificationRead({ notificationId = null, assignmentId = null } = {}) {
+  async function markNotificationRead({ notificationId = null, assignmentId = null, lessonId = null } = {}) {
     const db = getDb();
-    if (!db || (!notificationId && !assignmentId)) return 0;
+    if (!db || (!notificationId && !assignmentId && !lessonId)) return 0;
     try {
-      const { data, error } = await db.rpc('mark_notification_read', {
+      const params = {
         p_notification_id: notificationId || null,
         p_assignment_id: assignmentId || null
-      });
+      };
+      if (lessonId) params.p_lesson_id = lessonId;
+
+      let { data, error } = await db.rpc('mark_notification_read', params);
+      if (error && lessonId && (String(error.code || '') === 'PGRST202' || String(error.message || '').includes('p_lesson_id'))) {
+        if (!notificationId && !assignmentId) return 0;
+        const fb = await db.rpc('mark_notification_read', {
+          p_notification_id: notificationId || null,
+          p_assignment_id: assignmentId || null
+        });
+        data = fb.data;
+        error = fb.error;
+      }
       if (error) throw error;
       return Number(data || 0);
     } catch (err) {

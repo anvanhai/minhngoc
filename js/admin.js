@@ -1324,9 +1324,101 @@ window.Admin = (function () {
     return data;
   }
 
+  // ===========================================================================
+  // CHUẨN HÓA & TỰ GIÃN Ô NHẬN XÉT NHIỀU DÒNG CỦA GIÁO VIÊN (VIỆC 2)
+  // ===========================================================================
+  const DEFAULT_NOTE_MAX_LEN = 2000;
+
+  function normalizeMultilineNote(raw, maxLen = DEFAULT_NOTE_MAX_LEN) {
+    const str = (raw === null || raw === undefined) ? '' : String(raw);
+    // Đổi \r\n và \r thành \n; bỏ khoảng trắng đầu/cuối; rút gọn > 2 dòng trống liên tiếp (4+ \n) thành 2 dòng trống (3 \n)
+    const normalized = str
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/\n{4,}/g, '\n\n\n')
+      .trim();
+    const limit = Math.max(1, Number(maxLen) || DEFAULT_NOTE_MAX_LEN);
+    return {
+      text: normalized,
+      length: normalized.length,
+      maxLen: limit,
+      isOverLimit: normalized.length > limit
+    };
+  }
+
+  function toSingleLineExcerpt(raw, maxLen = 100) {
+    const str = (raw === null || raw === undefined) ? '' : String(raw);
+    const single = str.replace(/\r\n|\r|\n/g, ' ').replace(/\s+/g, ' ').trim();
+    const limit = Math.max(10, Number(maxLen) || 100);
+    if (!single) return '';
+    if (single.length <= limit) return single;
+    return single.slice(0, limit - 1).trimEnd() + '…';
+  }
+
+  function attachMultilineNoteFields(container = document, options = {}) {
+    if (!container || typeof container.querySelectorAll !== 'function') return;
+    const defaultMax = Math.max(1, Number(options.maxLen) || DEFAULT_NOTE_MAX_LEN);
+
+    container.querySelectorAll('textarea.tn-auto-textarea').forEach(ta => {
+      const maxLen = Math.max(1, parseInt(ta.getAttribute('data-max-len') || '', 10) || defaultMax);
+      let counterEl = ta.nextElementSibling && ta.nextElementSibling.classList && ta.nextElementSibling.classList.contains('tn-counter')
+        ? ta.nextElementSibling
+        : null;
+      if (!counterEl && ta.parentNode) {
+        counterEl = document.createElement('div');
+        counterEl.className = 'tn-counter';
+        counterEl.setAttribute('aria-live', 'polite');
+        ta.parentNode.insertBefore(counterEl, ta.nextSibling);
+      }
+
+      const syncUi = () => {
+        // Tự co giãn từ 3 dòng tới tối đa 10 dòng (~240px) rồi cuộn
+        ta.style.height = 'auto';
+        const minH = 76;
+        const maxH = 240;
+        const nextH = Math.max(minH, Math.min(maxH, ta.scrollHeight || minH));
+        ta.style.height = `${nextH}px`;
+        ta.style.overflowY = (ta.scrollHeight > maxH) ? 'auto' : 'hidden';
+
+        const len = normalizeMultilineNote(ta.value, maxLen).length;
+        const over = len > maxLen;
+        ta.classList.toggle('is-over-limit', over);
+        if (counterEl) {
+          counterEl.textContent = over
+            ? `${len}/${maxLen} ký tự (vượt giới hạn ${len - maxLen} ký tự)`
+            : `${len}/${maxLen}`;
+          counterEl.classList.toggle('is-over', over);
+        }
+      };
+
+      if (!ta._tnBound) {
+        ta._tnBound = true;
+        ta.addEventListener('input', syncUi);
+        ta.addEventListener('keydown', (e) => {
+          // Bấm Enter trong textarea luôn xuống dòng, không kích hoạt submit form của thẻ cha
+          if (e.key === 'Enter') {
+            e.stopPropagation();
+          }
+        });
+      }
+      syncUi();
+    });
+  }
+
   async function gradeCustomAttemptAnswers(attemptId, grades, options = {}) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
+
+    const safeGrades = (Array.isArray(grades) ? grades : []).map(g => {
+      const norm = normalizeMultilineNote(g && g.teacher_feedback, DEFAULT_NOTE_MAX_LEN);
+      if (norm.isOverLimit) {
+        throw new Error(`Ghi chú câu hỏi vượt quá ${norm.maxLen} ký tự (${norm.length}/${norm.maxLen}). Vui lòng rút gọn trước khi lưu.`);
+      }
+      return {
+        ...g,
+        teacher_feedback: norm.text
+      };
+    });
 
     const sendNotification = options && options.sendNotification !== undefined
       ? Boolean(options.sendNotification)
@@ -1334,7 +1426,7 @@ window.Admin = (function () {
 
     const { data, error } = await db.rpc('grade_custom_attempt_answers', {
       p_attempt_id: attemptId || null,
-      p_grades: Array.isArray(grades) ? grades : [],
+      p_grades: safeGrades,
       p_send_notification: sendNotification
     });
     if (error) {
@@ -1343,7 +1435,7 @@ window.Admin = (function () {
       if (code === 'PGRST202' || msg.includes('p_send_notification')) {
         const fb = await db.rpc('grade_custom_attempt_answers', {
           p_attempt_id: attemptId || null,
-          p_grades: Array.isArray(grades) ? grades : []
+          p_grades: safeGrades
         });
         if (fb.error) throw fb.error;
         return fb.data;
@@ -1580,7 +1672,34 @@ window.Admin = (function () {
     // Chạy song song:
     // 1. Danh sách học sinh trong lớp
     // 2. Bài nộp tổng hợp (assignment_submissions)
-    // 3. Chi tiết bài nộp ghi âm kèm các bản ghi con takes (recording_submissions)
+  function normalizeFeedbackAudiosList(rawList, legacyUrl, legacyMime, legacyDuration) {
+    if (Array.isArray(rawList) && rawList.length > 0) {
+      return rawList
+        .filter(item => item && item.storage_path && String(item.storage_path).trim())
+        .map((item, idx) => ({
+          id: item.id || `voice-${idx + 1}`,
+          position: Number(item.position || (idx + 1)),
+          storage_path: String(item.storage_path).trim(),
+          mime_type: (item.mime_type && String(item.mime_type).trim()) ? String(item.mime_type).trim() : 'audio/webm',
+          duration_seconds: Math.max(0, Math.round(Number(item.duration_seconds || 0))),
+          label: item.label ? String(item.label).trim() : ''
+        }))
+        .sort((a, b) => a.position - b.position);
+    }
+    if (legacyUrl && String(legacyUrl).trim()) {
+      return [{
+        id: 'legacy-voice',
+        position: 1,
+        storage_path: String(legacyUrl).trim(),
+        mime_type: (legacyMime && String(legacyMime).trim()) ? String(legacyMime).trim() : 'audio/webm',
+        duration_seconds: Math.max(0, Math.round(Number(legacyDuration || 0))),
+        label: ''
+      }];
+    }
+    return [];
+  }
+
+    // 3. Chi tiết bài nộp ghi âm kèm các bản ghi con takes và danh sách nhận xét giọng nói
     const [studentsRes, subsRes, recsRes] = await Promise.all([
       db.from('enrollments')
         .select('student:profiles(id, display_name, username, avatar_url)')
@@ -1592,7 +1711,8 @@ window.Admin = (function () {
       db.from('recording_submissions')
         .select(`
           id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at,
-          recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds, teacher_note)
+          recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds, teacher_note),
+          feedback_audios:recording_feedback_audios(id, position, storage_path, mime_type, duration_seconds, label)
         `)
         .eq('assignment_id', assignmentId)
     ]);
@@ -1601,16 +1721,30 @@ window.Admin = (function () {
     if (subsRes.error) throw subsRes.error;
     let recsData = recsRes.data || [];
     if (recsRes.error) {
+      const recErrCode = String(recsRes.error.code || '');
       const recErrMsg = String(recsRes.error.message || '');
-      if (String(recsRes.error.code || '') === '42703' || recErrMsg.includes('teacher_note')) {
+      const missingFeedbackTbl = recErrCode === 'PGRST200' || recErrMsg.includes('recording_feedback_audios');
+      const missingTakeNote = recErrCode === '42703' || recErrMsg.includes('teacher_note');
+      if (missingFeedbackTbl || missingTakeNote) {
+        const takeCols = missingTakeNote
+          ? 'id, position, storage_path, mime_type, duration_seconds'
+          : 'id, position, storage_path, mime_type, duration_seconds, teacher_note';
+        const fbSel = missingFeedbackTbl
+          ? `id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at, recordings:submission_recordings(${takeCols})`
+          : `id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at, recordings:submission_recordings(${takeCols}), feedback_audios:recording_feedback_audios(id, position, storage_path, mime_type, duration_seconds, label)`;
         const fbRecs = await db.from('recording_submissions')
-          .select(`
-            id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at,
-            recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds)
-          `)
+          .select(fbSel)
           .eq('assignment_id', assignmentId);
-        if (!fbRecs.error) recsData = fbRecs.data || [];
-        else console.warn('Lỗi tải recording_submissions:', fbRecs.error);
+        if (!fbRecs.error) {
+          recsData = fbRecs.data || [];
+        } else {
+          // Thử fallback tối giản nhất
+          const minRecs = await db.from('recording_submissions')
+            .select('id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at, recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds)')
+            .eq('assignment_id', assignmentId);
+          if (!minRecs.error) recsData = minRecs.data || [];
+          else console.warn('Lỗi tải recording_submissions:', minRecs.error);
+        }
       } else {
         console.warn('Lỗi tải recording_submissions:', recsRes.error);
       }
@@ -1641,6 +1775,12 @@ window.Admin = (function () {
           finalSub.teacher_audio_mime = recSub.teacher_audio_mime || finalSub.teacher_audio_mime || 'audio/webm';
           finalSub.teacher_audio_duration = recSub.teacher_audio_duration || finalSub.teacher_audio_duration || 0;
           finalSub.completed_at = finalSub.completed_at || recSub.created_at;
+          finalSub.feedback_audios = normalizeFeedbackAudiosList(
+            recSub.feedback_audios,
+            finalSub.teacher_audio_url,
+            finalSub.teacher_audio_mime,
+            finalSub.teacher_audio_duration
+          );
 
           if (recSub.recordings && Array.isArray(recSub.recordings) && recSub.recordings.length > 0) {
             finalSub.recordings = [...recSub.recordings].sort((a, b) => (a.position || 1) - (b.position || 1));
@@ -1653,14 +1793,22 @@ window.Admin = (function () {
               duration_seconds: 0
             }];
           }
-        } else if (finalSub.audio_url) {
-          finalSub.recordings = [{
-            id: 'legacy-take',
-            position: 1,
-            storage_path: finalSub.audio_url,
-            mime_type: 'audio/webm',
-            duration_seconds: 0
-          }];
+        } else {
+          finalSub.feedback_audios = normalizeFeedbackAudiosList(
+            finalSub.feedback_audios,
+            finalSub.teacher_audio_url,
+            finalSub.teacher_audio_mime,
+            finalSub.teacher_audio_duration
+          );
+          if (finalSub.audio_url) {
+            finalSub.recordings = [{
+              id: 'legacy-take',
+              position: 1,
+              storage_path: finalSub.audio_url,
+              mime_type: 'audio/webm',
+              duration_seconds: 0
+            }];
+          }
         }
       }
 
@@ -1674,15 +1822,18 @@ window.Admin = (function () {
   async function getRecordingsForGrading({ classId = 'all', status = 'all' } = {}) {
     const db = getDb();
     if (!db) return [];
-    const buildQuery = (includeTakeNote) => {
+    const buildQuery = (includeTakeNote, includeFeedbackAudios) => {
       const recCols = includeTakeNote
         ? 'id, position, storage_path, mime_type, duration_seconds, teacher_note'
         : 'id, position, storage_path, mime_type, duration_seconds';
+      const fbPart = includeFeedbackAudios
+        ? ',\n          feedback_audios:recording_feedback_audios(id, position, storage_path, mime_type, duration_seconds, label)'
+        : '';
       let q = db
         .from('recording_submissions')
         .select(`
           *,
-          recordings:submission_recordings(${recCols}),
+          recordings:submission_recordings(${recCols})${fbPart},
           student:profiles!recording_submissions_student_id_fkey(id, display_name, username, avatar_url),
           class:classes(id, name, level),
           lesson:lessons(id, order_index, title_zh, title_vi),
@@ -1693,16 +1844,27 @@ window.Admin = (function () {
       return q.order('created_at', { ascending: false });
     };
 
-    let { data, error } = await buildQuery(true);
-    if (error && (String(error.code || '') === '42703' || String(error.message || '').includes('teacher_note'))) {
-      const fb = await buildQuery(false);
-      data = fb.data;
-      error = fb.error;
+    let { data, error } = await buildQuery(true, true);
+    if (error) {
+      const code = String(error.code || '');
+      const msg = String(error.message || '');
+      const missingFeedbackTbl = code === 'PGRST200' || msg.includes('recording_feedback_audios');
+      const missingTakeNote = code === '42703' || msg.includes('teacher_note');
+      if (missingFeedbackTbl || missingTakeNote) {
+        const fb = await buildQuery(!missingTakeNote, !missingFeedbackTbl);
+        data = fb.data;
+        error = fb.error;
+        if (error) {
+          const minFb = await buildQuery(false, false);
+          data = minFb.data;
+          error = minFb.error;
+        }
+      }
     }
     if (error) throw error;
 
     const list = data || [];
-    // Chuẩn hóa danh sách bản ghi con (takes)
+    // Chuẩn hóa danh sách bản ghi con (takes) và danh sách file nhận xét của giáo viên
     list.forEach(rec => {
       if (rec.recordings && Array.isArray(rec.recordings) && rec.recordings.length > 0) {
         rec.recordings.sort((a, b) => (a.position || 1) - (b.position || 1));
@@ -1718,38 +1880,117 @@ window.Admin = (function () {
       } else {
         rec.recordings = [];
       }
+      rec.feedback_audios = normalizeFeedbackAudiosList(
+        rec.feedback_audios,
+        rec.teacher_audio_url,
+        rec.teacher_audio_mime,
+        rec.teacher_audio_duration
+      );
     });
 
     return list;
   }
 
+  function generateVoiceFeedbackUuid() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) { /* ignore */ }
+    return 'vf-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  function inferVoiceFeedbackFormat(blobOrFile) {
+    const rawMime = String((blobOrFile && blobOrFile.type) || '').toLowerCase().trim();
+    const rawName = String((blobOrFile && blobOrFile.name) || '').toLowerCase().trim();
+    const dotIdx = rawName.lastIndexOf('.');
+    const nameExt = dotIdx >= 0 ? rawName.slice(dotIdx + 1) : '';
+
+    if (nameExt === 'mp3' || rawMime.includes('mpeg') || rawMime === 'audio/mp3') {
+      return { mime: 'audio/mpeg', ext: 'mp3' };
+    }
+    if (nameExt === 'm4a' || rawMime.includes('x-m4a') || rawMime === 'audio/m4a') {
+      return { mime: 'audio/mp4', ext: 'm4a' };
+    }
+    if (nameExt === 'mp4' || rawMime.includes('mp4')) {
+      return { mime: 'audio/mp4', ext: 'mp4' };
+    }
+    if (nameExt === 'aac' || rawMime.includes('aac')) {
+      return { mime: 'audio/aac', ext: 'aac' };
+    }
+    if (nameExt === 'wav' || rawMime.includes('wav')) {
+      return { mime: 'audio/wav', ext: 'wav' };
+    }
+    if (nameExt === 'ogg' || rawMime.includes('ogg')) {
+      return { mime: 'audio/ogg', ext: 'ogg' };
+    }
+    return { mime: rawMime || 'audio/webm', ext: 'webm' };
+  }
+
+  function normalizeRecordingStoragePath(rawPath) {
+    if (!rawPath) return '';
+    let p = String(rawPath).trim();
+    if (!p) return '';
+    if (p.includes('/recordings/')) {
+      p = p.split('/recordings/')[1].split('?')[0];
+    }
+    return p.replace(/^\/+/, '');
+  }
+
   /**
    * Tải file nhận xét bằng giọng nói của giáo viên lên bucket 'recordings'
-   * @param {Blob} audioBlob
+   * @param {Blob|File} audioBlob
    * @param {string} teacherId
    * @param {string} submissionId
+   * @param {{ onProgress?: function, signal?: AbortSignal }} [options]
    */
-  async function uploadTeacherVoiceFeedback(audioBlob, teacherId, submissionId) {
+  async function uploadTeacherVoiceFeedback(audioBlob, teacherId, submissionId, options = {}) {
     const db = getDb();
-    if (!db) throw new Error('Database chưa kết nối');
+    if (!db) throw new Error('Database chưa kết nối.');
 
-    const mime = audioBlob.type || 'audio/webm';
-    let ext = 'webm';
-    if (mime.includes('mp4') || mime.includes('m4a') || mime.includes('aac')) ext = 'mp4';
-    else if (mime.includes('wav')) ext = 'wav';
-    else if (mime.includes('ogg')) ext = 'ogg';
+    if (!audioBlob || typeof audioBlob.size !== 'number' || audioBlob.size <= 0) {
+      throw new Error('Tệp âm thanh trống (0 byte). Vui lòng thu lại hoặc chọn tệp khác.');
+    }
+    const MAX_BYTES = 5 * 1024 * 1024;
+    if (audioBlob.size > MAX_BYTES) {
+      throw new Error('Tệp âm thanh vượt quá 5MB. Vui lòng rút gọn hoặc chọn tệp nhẹ hơn.');
+    }
 
-    const safeSubId = submissionId || 'feedback';
-    const fileName = `teacher_feedback/${safeSubId}_${Date.now()}.${ext}`;
+    const onProgress = (options && typeof options.onProgress === 'function') ? options.onProgress : null;
+    const signal = (options && options.signal) ? options.signal : null;
+    if (signal && signal.aborted) {
+      const abortErr = new Error('Đã hủy tải tệp âm thanh lên.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
 
+    const { mime, ext } = inferVoiceFeedbackFormat(audioBlob);
+    const safeSubId = String(submissionId || 'feedback').replace(/[^a-zA-Z0-9_-]/g, '');
+    const uuid = generateVoiceFeedbackUuid();
+    const fileName = `teacher_feedback/${safeSubId}/${uuid}.${ext}`;
+
+    if (onProgress) onProgress(20);
     const { data, error } = await db.storage
       .from('recordings')
       .upload(fileName, audioBlob, {
         contentType: mime,
-        upsert: true
+        upsert: false
       });
 
     if (error) throw error;
+
+    if (signal && signal.aborted) {
+      try {
+        if (data && data.path) {
+          await db.storage.from('recordings').remove([data.path]);
+        }
+      } catch (_) { /* ignore cleanup error */ }
+      const abortErr = new Error('Đã hủy tải tệp âm thanh lên.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
+    if (onProgress) onProgress(100);
     return {
       path: data.path,
       mime_type: mime,
@@ -1757,7 +1998,33 @@ window.Admin = (function () {
     };
   }
 
-  async function gradeRecording({ submissionId, recordingId, score, comment, teacherAudioUrl, teacherAudioMime, teacherAudioDuration, takeNotes, sendNotification = true }) {
+  /**
+   * Xóa các file nhận xét giọng nói trong Storage bằng Storage API (không xóa trực tiếp storage.objects)
+   */
+  async function deleteTeacherVoiceFeedbackFiles(paths = []) {
+    const db = getDb();
+    if (!db || !Array.isArray(paths) || paths.length === 0) return { removed: 0 };
+    const cleanPaths = Array.from(new Set(
+      paths.map(normalizeRecordingStoragePath).filter(Boolean)
+    ));
+    if (cleanPaths.length === 0) return { removed: 0 };
+    const { error } = await db.storage.from('recordings').remove(cleanPaths);
+    if (error) throw error;
+    return { removed: cleanPaths.length };
+  }
+
+  async function gradeRecording({
+    submissionId,
+    recordingId,
+    score,
+    comment,
+    teacherAudioUrl,
+    teacherAudioMime,
+    teacherAudioDuration,
+    feedbackAudios,
+    takeNotes,
+    sendNotification = true
+  }) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
 
@@ -1769,26 +2036,104 @@ window.Admin = (function () {
       throw new Error('Điểm số phải là số từ 0 đến 100');
     }
 
-    const cleanTakeNotes = Array.isArray(takeNotes) && takeNotes.length > 0 ? takeNotes : null;
+    const normComment = normalizeMultilineNote(comment, DEFAULT_NOTE_MAX_LEN);
+    if (normComment.isOverLimit) {
+      throw new Error(`Lời nhận xét chung vượt quá ${normComment.maxLen} ký tự (${normComment.length}/${normComment.maxLen}). Vui lòng rút gọn trước khi lưu.`);
+    }
+
+    let cleanTakeNotes = null;
+    if (Array.isArray(takeNotes) && takeNotes.length > 0) {
+      cleanTakeNotes = takeNotes.map((tn, idx) => {
+        const normNote = normalizeMultilineNote(tn && tn.teacher_note, DEFAULT_NOTE_MAX_LEN);
+        if (normNote.isOverLimit) {
+          throw new Error(`Ghi chú Bản ghi ${idx + 1} vượt quá ${normNote.maxLen} ký tự (${normNote.length}/${normNote.maxLen}). Vui lòng rút gọn trước khi lưu.`);
+        }
+        const takeId = (tn && (tn.recording_id || tn.id)) || null;
+        return {
+          ...tn,
+          id: takeId,
+          recording_id: takeId,
+          teacher_note: normNote.text
+        };
+      });
+    }
+
+    let cleanFeedbackAudios = null;
+    let firstAudioUrl = teacherAudioUrl || null;
+    let firstAudioMime = teacherAudioMime || 'audio/webm';
+    let firstAudioDur = teacherAudioDuration || 0;
+
+    if (Array.isArray(feedbackAudios)) {
+      if (feedbackAudios.length > 10) {
+        throw new Error('Mỗi bài chấm chỉ hỗ trợ tối đa 10 lời nhận xét bằng giọng nói.');
+      }
+      cleanFeedbackAudios = feedbackAudios.map((fa, idx) => {
+        const storagePath = String((fa && fa.storage_path) || '').trim();
+        if (!storagePath) {
+          throw new Error(`Lời nhận xét giọng nói số ${idx + 1} thiếu đường dẫn tệp âm thanh.`);
+        }
+        const label = String((fa && fa.label) || '').replace(/\r?\n/g, ' ').trim();
+        if (label.length > 120) {
+          throw new Error(`Tiêu đề lời nhận xét số ${idx + 1} vượt quá 120 ký tự.`);
+        }
+        return {
+          position: idx + 1,
+          storage_path: storagePath,
+          mime_type: (fa && fa.mime_type) ? String(fa.mime_type).trim() : 'audio/webm',
+          duration_seconds: Math.max(0, Math.round(Number((fa && fa.duration_seconds) || 0))),
+          label: label || null
+        };
+      });
+      if (cleanFeedbackAudios.length > 0) {
+        firstAudioUrl = cleanFeedbackAudios[0].storage_path;
+        firstAudioMime = cleanFeedbackAudios[0].mime_type;
+        firstAudioDur = cleanFeedbackAudios[0].duration_seconds;
+      } else {
+        firstAudioUrl = null;
+        firstAudioMime = null;
+        firstAudioDur = 0;
+      }
+    }
+
     const baseParams = {
       p_recording_id: recId,
       p_submission_id: recId,
       p_score: parsedScore,
-      p_comment: comment ? comment.trim() : '',
-      p_teacher_audio_url: teacherAudioUrl || null,
-      p_teacher_audio_mime: teacherAudioMime || 'audio/webm',
-      p_teacher_audio_duration: teacherAudioDuration || 0
+      p_comment: normComment.text,
+      p_teacher_audio_url: firstAudioUrl,
+      p_teacher_audio_mime: firstAudioMime || 'audio/webm',
+      p_teacher_audio_duration: firstAudioDur || 0
     };
 
-    const { data, error } = await db.rpc('grade_recording_submission', {
+    const paramsV51 = {
       ...baseParams,
       p_take_notes: cleanTakeNotes,
-      p_send_notification: sendNotification !== false
-    });
+      p_send_notification: sendNotification !== false,
+      p_feedback_audios: cleanFeedbackAudios
+    };
+
+    const { data, error } = await db.rpc('grade_recording_submission', paramsV51);
     if (error) {
       const code = String(error.code || '');
       const msg = String(error.message || '');
-      if (code === 'PGRST202' || msg.includes('p_take_notes') || msg.includes('p_send_notification')) {
+      if (code === 'PGRST202' || msg.includes('p_feedback_audios')) {
+        const paramsV48 = {
+          ...baseParams,
+          p_take_notes: cleanTakeNotes,
+          p_send_notification: sendNotification !== false
+        };
+        const fb48 = await db.rpc('grade_recording_submission', paramsV48);
+        if (!fb48.error) return fb48.data;
+        const fb48Code = String(fb48.error.code || '');
+        const fb48Msg = String(fb48.error.message || '');
+        if (fb48Code === 'PGRST202' || fb48Msg.includes('p_take_notes') || fb48Msg.includes('p_send_notification')) {
+          const fb = await db.rpc('grade_recording_submission', baseParams);
+          if (fb.error) throw fb.error;
+          return fb.data;
+        }
+        throw fb48.error;
+      }
+      if (msg.includes('p_take_notes') || msg.includes('p_send_notification')) {
         const fb = await db.rpc('grade_recording_submission', baseParams);
         if (fb.error) throw fb.error;
         return fb.data;
@@ -1879,7 +2224,21 @@ window.Admin = (function () {
         });
       }
 
-      // Kiểm tra xem có file audio nhận xét của giáo viên không
+      // Kiểm tra danh sách nhiều file audio nhận xét (bảng recording_feedback_audios)
+      try {
+        const { data: fbAudios } = await db
+          .from('recording_feedback_audios')
+          .select('storage_path')
+          .eq('submission_id', recordingId);
+        if (Array.isArray(fbAudios) && fbAudios.length > 0) {
+          fbAudios.forEach(a => {
+            const p = normalizeRecordingStoragePath(a && a.storage_path);
+            if (p && !filesToDelete.includes(p)) filesToDelete.push(p);
+          });
+        }
+      } catch (_) { /* bỏ qua nếu bảng chưa được tạo */ }
+
+      // Kiểm tra xem có file audio nhận xét của giáo viên không (cột cũ)
       const { data: recRow } = await db
         .from('recording_submissions')
         .select('teacher_audio_url')
@@ -1887,9 +2246,8 @@ window.Admin = (function () {
         .maybeSingle();
 
       if (recRow && recRow.teacher_audio_url) {
-        let tp = recRow.teacher_audio_url;
-        if (tp.includes('/recordings/')) tp = tp.split('/recordings/')[1].split('?')[0];
-        if (!filesToDelete.includes(tp)) filesToDelete.push(tp);
+        const tp = normalizeRecordingStoragePath(recRow.teacher_audio_url);
+        if (tp && !filesToDelete.includes(tp)) filesToDelete.push(tp);
       }
 
       // Xóa tất cả các file trong Storage bằng Storage API
@@ -2885,6 +3243,7 @@ window.Admin = (function () {
     deleteRecordingFile,
     deleteRecordingTake,
     uploadTeacherVoiceFeedback,
+    deleteTeacherVoiceFeedbackFiles,
     // Cấu thành bài học nâng cao
     getLessonFullComposition,
     reorderLessonVocabularies,
@@ -2936,6 +3295,10 @@ window.Admin = (function () {
     getAllProfiles,
     generateRandomPassword,
     initResetPasswordModal,
-    openResetPasswordModal
+    openResetPasswordModal,
+    // Helper chuẩn hóa & tự giãn ô nhận xét nhiều dòng
+    normalizeMultilineNote,
+    toSingleLineExcerpt,
+    attachMultilineNoteFields
   };
 })();

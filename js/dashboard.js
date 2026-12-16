@@ -541,6 +541,56 @@ document.addEventListener('DOMContentLoaded', async function () {
 
         btnStartVocab.href = `lesson.html?id=${targetLesson.id}&class_id=${activeClass.id}&mode=vocab`;
         btnStartFlashcard.href = `lesson.html?id=${targetLesson.id}&class_id=${activeClass.id}&mode=flashcard`;
+
+        // Hiện điểm bài ôn cuối bài bền vững trên thẻ bài học hiện tại của Dashboard
+        const dashNextReviewEl = document.getElementById('dash-next-review-status');
+        if (dashNextReviewEl) {
+          const rs = targetLesson.reviewSummary || null;
+          if (rs && rs.hasReview) {
+            const isLessonNew = Boolean(
+              window.StudentNotifications
+              && typeof window.StudentNotifications.isLessonUnread === 'function'
+              && window.StudentNotifications.isLessonUnread(targetLesson.id)
+            );
+            const revHref = `lesson.html?id=${encodeURIComponent(targetLesson.id)}&class_id=${encodeURIComponent(activeClass.id)}&mode=review`;
+            dashNextReviewEl.style.display = 'flex';
+            dashNextReviewEl.textContent = '';
+
+            const leftDiv = document.createElement('div');
+            leftDiv.className = 'lr-res-persist-text';
+
+            const newSpan = document.createElement('span');
+            newSpan.className = 'badge-notif-new';
+            newSpan.setAttribute('data-notif-lesson-new-for', String(targetLesson.id));
+            newSpan.style.display = isLessonNew ? 'inline-flex' : 'none';
+            newSpan.style.marginRight = '6px';
+            newSpan.textContent = 'Mới';
+            leftDiv.appendChild(newSpan);
+
+            const txtSpan = document.createElement('span');
+            if (Number(rs.attemptsCount || 0) > 0) {
+              const dtStr = (window.DateTimeVN && typeof window.DateTimeVN.formatDateTime === 'function')
+                ? window.DateTimeVN.formatDateTime(rs.lastSubmittedAt, { fallback: '' })
+                : '';
+              const passLabel = rs.isPassed ? 'Đạt' : 'Chưa đạt';
+              txtSpan.textContent = `🎯 Bài ôn gần nhất: ${Number(rs.lastScorePercent ?? rs.bestScorePercent ?? 0)}% · ${passLabel}${dtStr ? ` · ${dtStr}` : ''} (Cao nhất: ${Number(rs.bestScorePercent || 0)}%)`;
+            } else {
+              txtSpan.textContent = '🎯 Chưa làm bài ôn';
+            }
+            leftDiv.appendChild(txtSpan);
+
+            const revLink = document.createElement('a');
+            revLink.href = revHref;
+            revLink.className = 'lr-res-persist-link';
+            revLink.textContent = Number(rs.attemptsCount || 0) > 0 ? 'Xem bài ôn →' : 'Làm bài ôn →';
+
+            dashNextReviewEl.appendChild(leftDiv);
+            dashNextReviewEl.appendChild(revLink);
+          } else {
+            dashNextReviewEl.style.display = 'none';
+            dashNextReviewEl.textContent = '';
+          }
+        }
       }
     }
 
@@ -709,12 +759,30 @@ document.addEventListener('DOMContentLoaded', async function () {
                   ${type === 'custom' ? `<span>❓ ${a.total_questions || 0} câu (${a.total_points || 0}đ)</span>` : ''}
                   ${a.lesson ? `<span>📖 Bài ${a.lesson.order_index}: ${esc(a.lesson.title_zh)}</span>` : ''}
                 </div>
-                ${(sub && ((sub.teacher_comment && String(sub.teacher_comment).trim()) || (sub.teacher_audio_url && String(sub.teacher_audio_url).trim()))) ? `
+                ${(() => {
+                  const cardVoiceList = (sub && Array.isArray(sub.feedback_audios) && sub.feedback_audios.length > 0)
+                    ? sub.feedback_audios.filter(x => x && x.storage_path && String(x.storage_path).trim())
+                    : (sub && sub.teacher_audio_url && String(sub.teacher_audio_url).trim()
+                      ? [{ storage_path: String(sub.teacher_audio_url).trim() }]
+                      : []);
+                  const hasCardComment = Boolean(sub && sub.teacher_comment && String(sub.teacher_comment).trim());
+                  if (!hasCardComment && cardVoiceList.length === 0) return '';
+                  const singleLineComment = hasCardComment
+                    ? (() => {
+                      const s = String(sub.teacher_comment).replace(/\r\n|\r|\n/g, ' ').replace(/\s+/g, ' ').trim();
+                      return s.length > 90 ? s.slice(0, 89).trimEnd() + '…' : s;
+                    })()
+                    : '';
+                  const voiceBadgeTxt = cardVoiceList.length > 1
+                    ? `🎙️ Có ${cardVoiceList.length} lời nhận xét giọng nói`
+                    : (cardVoiceList.length === 1 ? '🎙️ Có nhận xét bằng giọng nói' : '');
+                  return `
                   <div style="font-size: 12.5px; color: var(--primary); margin-top: 6px; background: var(--bg-subtle); padding: 5px 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%;">
-                    ${(sub.teacher_comment && String(sub.teacher_comment).trim()) ? `<span>💬 Nhận xét của cô giáo: "${esc(String(sub.teacher_comment).trim())}"</span>` : ''}
-                    ${(sub.teacher_audio_url && String(sub.teacher_audio_url).trim()) ? `<span>🎙️ Có nhận xét bằng giọng nói</span>` : ''}
+                    ${singleLineComment ? `<span>💬 Nhận xét của cô giáo: "${esc(singleLineComment)}"</span>` : ''}
+                    ${voiceBadgeTxt ? `<span>${voiceBadgeTxt}</span>` : ''}
                   </div>
-                ` : ''}
+                `;
+                })()}
               </div>
               <div class="stu-mob-assign-actions" style="display: flex; align-items: center; gap: 10px;">
                 ${statusBadge}
@@ -1367,10 +1435,22 @@ document.addEventListener('DOMContentLoaded', async function () {
 
       // Trạng thái bài nộp trước đó (nếu đã nộp hoặc đã chấm)
       const sub = assign.submission;
-      if (sub && (sub.audio_url || sub.status === 'graded' || sub.teacher_audio_url || sub.teacher_comment)) {
+      const teacherVoiceAudios = (sub && Array.isArray(sub.feedback_audios) && sub.feedback_audios.length > 0)
+        ? sub.feedback_audios.filter(a => a && a.storage_path && String(a.storage_path).trim())
+        : (sub && sub.teacher_audio_url && String(sub.teacher_audio_url).trim()
+          ? [{
+              id: 'legacy-voice',
+              position: 1,
+              storage_path: String(sub.teacher_audio_url).trim(),
+              mime_type: sub.teacher_audio_mime || '',
+              duration_seconds: Number(sub.teacher_audio_duration || 0),
+              label: ''
+            }]
+          : []);
+      if (sub && (sub.audio_url || sub.status === 'graded' || teacherVoiceAudios.length > 0 || sub.teacher_comment)) {
         speakingPrevSubmissionInfo.style.display = 'block';
         const isGraded = (sub.status === 'graded');
-        const hasVoiceFeedback = Boolean(sub.teacher_audio_url && String(sub.teacher_audio_url).trim());
+        const hasVoiceFeedback = teacherVoiceAudios.length > 0;
         const cleanComment = (sub.teacher_comment && typeof sub.teacher_comment === 'string') ? sub.teacher_comment.trim() : '';
         const hasTextFeedback = Boolean(cleanComment);
         const showFeedbackBox = isGraded || hasVoiceFeedback || hasTextFeedback;
@@ -1381,6 +1461,22 @@ document.addEventListener('DOMContentLoaded', async function () {
         const scoreBadge = isGraded
           ? `<span class="badge-status badge-ongoing">🟢 Đã chấm: ${scoreVal}/100</span>`
           : `<span class="badge-status badge-paused">🟡 Đã nộp (Chờ cô giáo chấm)</span>`;
+
+        const voiceListHtml = hasVoiceFeedback ? `
+          <div class="mvf-student-list">
+            ${teacherVoiceAudios.map((va, vIdx) => {
+              const vaLabel = (va.label && String(va.label).trim())
+                ? String(va.label).trim()
+                : (teacherVoiceAudios.length > 1 ? `Lời nhận xét ${vIdx + 1}` : '');
+              return `
+                <div class="mvf-student-item">
+                  ${vaLabel ? `<div class="mvf-student-label">🎙️ ${escDash(vaLabel)}</div>` : ''}
+                  <div class="rec-player-slot" data-dash-voice-idx="${vIdx}"></div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '';
 
         speakingPrevSubmissionInfo.innerHTML = `
           <div style="font-weight: 700; color: var(--text-main); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
@@ -1397,14 +1493,12 @@ document.addEventListener('DOMContentLoaded', async function () {
           ${showFeedbackBox ? `
             <div id="dash-speaking-overall-box" data-corr-part="overall" data-has-correction="0" style="margin: 10px 0; background: rgba(59, 130, 246, 0.08); border: 1.5px solid rgba(59, 130, 246, 0.35); border-radius: var(--radius-sm); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
               <div style="font-weight: 800; color: var(--text-main); font-size: 13.5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <span>🎙️ Lời nhận xét của cô giáo</span>
+                <span>🎙️ Lời nhận xét của cô giáo${teacherVoiceAudios.length > 1 ? ` (${teacherVoiceAudios.length} bản ghi âm)` : ''}</span>
                 <span id="dash-speaking-overall-corr-badge"></span>
               </div>
-              ${hasVoiceFeedback ? `<div class="rec-player-slot" id="dash-teacher-voice-slot"></div>` : ''}
+              ${voiceListHtml}
               ${hasTextFeedback ? `
-                <div style="color: var(--text-main); font-weight: 600; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; border: 1px dashed var(--border-color); line-height: 1.5; word-break: break-word;">
-                  💬 "${escDash(cleanComment)}"
-                </div>
+                <div class="tn-prewrap" style="color: var(--text-main); font-weight: 600; background: var(--bg-card); padding: 10px 12px; border-radius: 6px; border: 1px dashed var(--border-color); line-height: 1.55;">💬 ${escDash(cleanComment)}</div>
               ` : ''}
               ${(!hasVoiceFeedback && !hasTextFeedback) ? `
                 <div style="font-size: 12.5px; color: var(--text-muted); font-style: italic;">Cô giáo chưa để lại nhận xét.</div>
@@ -1551,16 +1645,21 @@ document.addEventListener('DOMContentLoaded', async function () {
           }
         })();
 
-        // Gắn trình phát nhận xét giọng nói của cô giáo
-        const teacherVoiceSlot = speakingPrevSubmissionInfo.querySelector('#dash-teacher-voice-slot');
-        if (teacherVoiceSlot && sub.teacher_audio_url && window.RecordingPlayer) {
-          window.RecordingPlayer.createRecordingPlayer(teacherVoiceSlot, {
-            trackKey: `student_dash:voice:${sub.id}`,
-            scope: 'student-speaking',
-            rawPath: sub.teacher_audio_url,
-            mimeType: sub.teacher_audio_mime || '',
-            initialDuration: Number(sub.teacher_audio_duration || 0),
-            resolveUrl: resolveStudentStrict
+        // Gắn trình phát cho tất cả các lời nhận xét giọng nói của cô giáo (theo thứ tự)
+        if (hasVoiceFeedback && window.RecordingPlayer) {
+          speakingPrevSubmissionInfo.querySelectorAll('.rec-player-slot[data-dash-voice-idx]').forEach(slot => {
+            const vIdx = parseInt(slot.getAttribute('data-dash-voice-idx'), 10);
+            const va = teacherVoiceAudios[vIdx];
+            if (!va || !va.storage_path) return;
+            window.RecordingPlayer.createRecordingPlayer(slot, {
+              trackKey: `student_dash:voice:${sub.recording_id || sub.id}:${vIdx}`,
+              scope: 'student-speaking',
+              rawPath: va.storage_path,
+              mimeType: va.mime_type || '',
+              initialDuration: Number(va.duration_seconds || 0),
+              title: (va.label && String(va.label).trim()) ? String(va.label).trim() : `Lời nhận xét ${vIdx + 1}`,
+              resolveUrl: resolveStudentStrict
+            });
           });
         }
 
@@ -1933,6 +2032,13 @@ document.addEventListener('DOMContentLoaded', async function () {
           const aid = badge.getAttribute('data-notif-new-for');
           const cnt = Number(activeCorrMap[aid] || 0);
           badge.style.display = (unreadSet && unreadSet.has(aid) && cnt === 0) ? 'inline-flex' : 'none';
+        });
+        const unreadLessons = (typeof window.StudentNotifications.getUnreadLessonIds === 'function')
+          ? window.StudentNotifications.getUnreadLessonIds()
+          : new Set();
+        document.querySelectorAll('.badge-notif-new[data-notif-lesson-new-for]').forEach(badge => {
+          const lid = badge.getAttribute('data-notif-lesson-new-for');
+          badge.style.display = (unreadLessons && unreadLessons.has(lid)) ? 'inline-flex' : 'none';
         });
       };
 

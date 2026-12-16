@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -7,27 +8,28 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>Quản lý Giáo trình & Bài học — Admin Minh Ngọc HSK</title>
-  <link rel="stylesheet" href="../css/style.css?v=8.6">
+  <link rel="stylesheet" href="../css/style.css?v=8.9">
   <script>
-    (function(){
+    (function () {
       try {
-        var t = localStorage.getItem('minhngoc_theme') || 
-                sessionStorage.getItem('minhngoc_theme') || 
-                (document.cookie.match(/(?:^|; )minhngoc_theme=(dark|light)/) || [])[1] || 
-                (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        var t = localStorage.getItem('minhngoc_theme') ||
+          sessionStorage.getItem('minhngoc_theme') ||
+          (document.cookie.match(/(?:^|; )minhngoc_theme=(dark|light)/) || [])[1] ||
+          (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
         document.documentElement.setAttribute('data-theme', t);
         document.documentElement.style.colorScheme = t;
         if (document.body) {
           document.body.setAttribute('data-theme', t);
           document.body.style.colorScheme = t;
         }
-      } catch(e) {}
+      } catch (e) { }
     })();
   </script>
   <script src="../js/theme.js?v=3.0"></script>
   <style>
     /* Bo góc tròn 100% dạng viên thuốc cho công tắc gạt Sáng/Tối */
-    .theme-switch, .theme-toggle-btn {
+    .theme-switch,
+    .theme-toggle-btn {
       -webkit-appearance: none !important;
       -moz-appearance: none !important;
       appearance: none !important;
@@ -50,6 +52,7 @@
       transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
       box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.12) !important;
     }
+
     .theme-switch-track {
       position: relative !important;
       width: 100% !important;
@@ -60,14 +63,22 @@
       padding: 0 6px !important;
       pointer-events: none !important;
     }
+
     .theme-switch-icon {
       font-size: 13px !important;
       line-height: 1 !important;
       z-index: 1 !important;
       pointer-events: none !important;
     }
-    .theme-switch-icon.sun-icon { opacity: 1 !important; }
-    .theme-switch-icon.moon-icon { opacity: 0.35 !important; }
+
+    .theme-switch-icon.sun-icon {
+      opacity: 1 !important;
+    }
+
+    .theme-switch-icon.moon-icon {
+      opacity: 0.35 !important;
+    }
+
     .theme-switch-thumb {
       position: absolute !important;
       top: 2px !important;
@@ -81,25 +92,46 @@
       z-index: 2 !important;
       pointer-events: none !important;
     }
-    html[data-theme="dark"] { color-scheme: dark !important; background-color: #0b0f19 !important; color: #f8fafc !important; }
-    html[data-theme="light"] { color-scheme: light !important; }
-    html[data-theme="dark"] .theme-switch, body[data-theme="dark"] .theme-switch, .theme-switch.is-dark {
+
+    html[data-theme="dark"] {
+      color-scheme: dark !important;
+      background-color: #0b0f19 !important;
+      color: #f8fafc !important;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light !important;
+    }
+
+    html[data-theme="dark"] .theme-switch,
+    body[data-theme="dark"] .theme-switch,
+    .theme-switch.is-dark {
       background: #1e293b !important;
       border-color: #f87171 !important;
     }
-    html[data-theme="dark"] .theme-switch-thumb, body[data-theme="dark"] .theme-switch-thumb, .theme-switch.is-dark .theme-switch-thumb {
+
+    html[data-theme="dark"] .theme-switch-thumb,
+    body[data-theme="dark"] .theme-switch-thumb,
+    .theme-switch.is-dark .theme-switch-thumb {
       transform: translateX(28px) !important;
       background: #f87171 !important;
       box-shadow: 0 0 10px rgba(248, 113, 113, 0.7) !important;
     }
-    html[data-theme="dark"] .theme-switch-icon.sun-icon, body[data-theme="dark"] .theme-switch-icon.sun-icon, .theme-switch.is-dark .theme-switch-icon.sun-icon {
+
+    html[data-theme="dark"] .theme-switch-icon.sun-icon,
+    body[data-theme="dark"] .theme-switch-icon.sun-icon,
+    .theme-switch.is-dark .theme-switch-icon.sun-icon {
       opacity: 0.35 !important;
     }
-    html[data-theme="dark"] .theme-switch-icon.moon-icon, body[data-theme="dark"] .theme-switch-icon.moon-icon, .theme-switch.is-dark .theme-switch-icon.moon-icon {
+
+    html[data-theme="dark"] .theme-switch-icon.moon-icon,
+    body[data-theme="dark"] .theme-switch-icon.moon-icon,
+    .theme-switch.is-dark .theme-switch-icon.moon-icon {
       opacity: 1 !important;
     }
   </style>
 </head>
+
 <body>
 
   <!-- Thanh Navbar -->
@@ -111,16 +143,22 @@
       </a>
 
       <div class="nav-user">
-        <button type="button" class="theme-switch" id="theme-toggle" aria-label="Chuyển chế độ Sáng / Tối" title="Chuyển chế độ Sáng / Tối" style="-webkit-appearance: none; appearance: none; display: inline-flex; align-items: center; position: relative; width: 56px; height: 28px; padding: 0; margin: 0; border: 1.5px solid var(--border-color, #cbd5e1); border-radius: 999px; background: var(--bg-subtle, #f1f5f9); cursor: pointer; outline: none; box-sizing: border-box; overflow: hidden; vertical-align: middle;" onclick="window.toggleTheme && window.toggleTheme(event)">
-          <span class="theme-switch-track" style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0 5px; pointer-events: none;">
+        <button type="button" class="theme-switch" id="theme-toggle" aria-label="Chuyển chế độ Sáng / Tối"
+          title="Chuyển chế độ Sáng / Tối"
+          style="-webkit-appearance: none; appearance: none; display: inline-flex; align-items: center; position: relative; width: 56px; height: 28px; padding: 0; margin: 0; border: 1.5px solid var(--border-color, #cbd5e1); border-radius: 999px; background: var(--bg-subtle, #f1f5f9); cursor: pointer; outline: none; box-sizing: border-box; overflow: hidden; vertical-align: middle;"
+          onclick="window.toggleTheme && window.toggleTheme(event)">
+          <span class="theme-switch-track"
+            style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: space-between; padding: 0 5px; pointer-events: none;">
             <span class="theme-switch-icon sun-icon" style="font-size: 13px; line-height: 1; z-index: 1;">☀️</span>
             <span class="theme-switch-icon moon-icon" style="font-size: 13px; line-height: 1; z-index: 1;">🌙</span>
-            <span class="theme-switch-thumb" style="position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); transition: transform 0.25s ease; z-index: 2;"></span>
+            <span class="theme-switch-thumb"
+              style="position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); transition: transform 0.25s ease; z-index: 2;"></span>
           </span>
         </button>
         <span class="user-display-name" style="font-weight: 600;">Đang tải...</span>
         <span class="user-role-badge role-admin">Admin</span>
-        <button type="button" class="btn btn-outline btn-logout" style="height: 36px; padding: 0 12px; font-size: 13px;">
+        <button type="button" class="btn btn-outline btn-logout"
+          style="height: 36px; padding: 0 12px; font-size: 13px;">
           Đăng xuất
         </button>
       </div>
@@ -155,7 +193,8 @@
     <div id="page-alert" class="alert"></div>
 
     <!-- Khung bố cục 2 cột (hoặc xếp tầng trên mobile) -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start;">
+    <div
+      style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start;">
       <!-- CỘT 1: DANH SÁCH GIÁO TRÌNH -->
       <div class="card">
         <h3 class="card-title">📚 Các Giáo trình hiện có</h3>
@@ -168,7 +207,8 @@
 
       <!-- CỘT 2: CHI TIẾT BÀI HỌC CỦA GIÁO TRÌNH ĐANG CHỌN -->
       <div class="card">
-        <div class="section-header" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div class="section-header"
+          style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
           <div>
             <h3 id="selected-curriculum-title" class="card-title" style="margin-bottom: 2px;">
               Danh sách Bài học
@@ -178,13 +218,16 @@
             </span>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <button type="button" id="btn-edit-selected-curr" class="btn btn-outline btn-sm" style="display: none; height: 34px;">
+            <button type="button" id="btn-edit-selected-curr" class="btn btn-outline btn-sm"
+              style="display: none; height: 34px;">
               ✏️ Sửa Giáo Trình
             </button>
-            <button type="button" id="btn-delete-selected-curr" class="btn btn-outline btn-sm" style="display: none; height: 34px; color: var(--danger); border-color: #fca5a5;">
+            <button type="button" id="btn-delete-selected-curr" class="btn btn-outline btn-sm"
+              style="display: none; height: 34px; color: var(--danger); border-color: #fca5a5;">
               🗑️ Xóa Giáo Trình
             </button>
-            <button type="button" id="btn-open-create-lesson" class="btn btn-primary btn-sm" style="display: none; height: 34px;">
+            <button type="button" id="btn-open-create-lesson" class="btn btn-primary btn-sm"
+              style="display: none; height: 34px;">
               ➕ Thêm Bài Học
             </button>
           </div>
@@ -230,7 +273,8 @@
 
           <div class="form-group">
             <label class="form-label" for="curr-title">Tên giáo trình *</label>
-            <input type="text" id="curr-title" class="form-control" placeholder="Ví dụ: Giáo trình Chuẩn HSK 2" required>
+            <input type="text" id="curr-title" class="form-control" placeholder="Ví dụ: Giáo trình Chuẩn HSK 2"
+              required>
           </div>
 
           <div class="form-group">
@@ -256,7 +300,8 @@
 
           <div class="form-group">
             <label class="form-label" for="curr-description">Mô tả giáo trình</label>
-            <textarea id="curr-description" class="form-control" placeholder="Mô tả tóm tắt nội dung giáo trình..."></textarea>
+            <textarea id="curr-description" class="form-control"
+              placeholder="Mô tả tóm tắt nội dung giáo trình..."></textarea>
           </div>
         </div>
         <div class="modal-footer">
@@ -362,7 +407,8 @@
           </div>
 
           <div class="form-group" style="margin-bottom: 0;">
-            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--text-main);">
+            <label
+              style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--text-main);">
               <input type="checkbox" id="edit-curr-active" style="width: 18px; height: 18px;">
               <span>Đang hoạt động (Hiển thị cho giáo viên chọn khi tạo lớp)</span>
             </label>
@@ -397,14 +443,16 @@
             <div style="font-weight: 700; margin-bottom: 6px;">🚫 KHÔNG THỂ XÓA GIÁO TRÌNH NÀY!</div>
             <div id="delete-curr-blocked-msg" style="font-size: 13px; line-height: 1.5;"></div>
             <div style="margin-top: 10px; font-size: 13px;">
-              👉 <strong>Gợi ý:</strong> Bạn có thể bấm <strong>"Sửa giáo trình"</strong> và tắt tùy chọn <em>"Đang hoạt động"</em> để ẩn giáo trình này mà không làm ảnh hưởng tới các lớp học.
+              👉 <strong>Gợi ý:</strong> Bạn có thể bấm <strong>"Sửa giáo trình"</strong> và tắt tùy chọn <em>"Đang hoạt
+                động"</em> để ẩn giáo trình này mà không làm ảnh hưởng tới các lớp học.
             </div>
           </div>
 
           <!-- Khung xác nhận xóa khi giáo trình chưa có lớp học nào dùng -->
           <div id="delete-curr-allowed" style="display: none;">
             <div style="font-size: 15px; margin-bottom: 12px; color: var(--text-main);">
-              Bạn có chắc chắn muốn xóa giáo trình <strong id="delete-curr-name" style="color: var(--primary);"></strong>?
+              Bạn có chắc chắn muốn xóa giáo trình <strong id="delete-curr-name"
+                style="color: var(--primary);"></strong>?
             </div>
 
             <div class="alert alert-warning show" style="font-size: 13px; line-height: 1.6; margin-bottom: 12px;">
@@ -473,17 +521,23 @@
               🧩 Quản lý Nội dung Cấu thành Bài học:
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
-              <button type="button" id="edit-lesson-btn-vocab" class="btn btn-outline btn-sm" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 52px; font-size: 12px; line-height: 1.3;">
+              <button type="button" id="edit-lesson-btn-vocab" class="btn btn-outline btn-sm"
+                style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 52px; font-size: 12px; line-height: 1.3;">
                 <span>📖 Từ vựng</span>
-                <span id="edit-lesson-vocab-count" style="font-size: 11px; color: var(--text-muted); font-weight: 600;">0 từ</span>
+                <span id="edit-lesson-vocab-count"
+                  style="font-size: 11px; color: var(--text-muted); font-weight: 600;">0 từ</span>
               </button>
-              <button type="button" id="edit-lesson-btn-slide" class="btn btn-outline btn-sm" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 52px; font-size: 12px; line-height: 1.3;">
+              <button type="button" id="edit-lesson-btn-slide" class="btn btn-outline btn-sm"
+                style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 52px; font-size: 12px; line-height: 1.3;">
                 <span>📑 Slide bài giảng</span>
-                <span id="edit-lesson-slide-count" style="font-size: 11px; color: var(--text-muted); font-weight: 600;">0 slide</span>
+                <span id="edit-lesson-slide-count"
+                  style="font-size: 11px; color: var(--text-muted); font-weight: 600;">0 slide</span>
               </button>
-              <button type="button" id="edit-lesson-btn-assign" class="btn btn-outline btn-sm" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 52px; font-size: 12px; line-height: 1.3;">
+              <button type="button" id="edit-lesson-btn-assign" class="btn btn-outline btn-sm"
+                style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 52px; font-size: 12px; line-height: 1.3;">
                 <span>📝 Bài ôn cuối bài</span>
-                <span id="edit-lesson-assign-count" style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Chưa có</span>
+                <span id="edit-lesson-assign-count"
+                  style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Chưa có</span>
               </button>
             </div>
           </div>
@@ -519,7 +573,8 @@
               <!-- Sẽ chèn thống kê thật -->
             </ul>
             <div style="margin-top: 6px; color: var(--text-muted);">
-              🔄 Sau khi xóa, số thứ tự các bài học còn lại trong giáo trình sẽ tự động được đánh số lại liên tục (1, 2, 3...).
+              🔄 Sau khi xóa, số thứ tự các bài học còn lại trong giáo trình sẽ tự động được đánh số lại liên tục (1, 2,
+              3...).
             </div>
           </div>
         </div>
@@ -547,18 +602,22 @@
         <div id="lesson-vocab-alert" class="alert"></div>
 
         <!-- Thanh công cụ từ vựng của bài -->
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; background: var(--bg-subtle); padding: 10px 14px; border-radius: 8px;">
+        <div
+          style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; background: var(--bg-subtle); padding: 10px 14px; border-radius: 8px;">
           <div style="display: flex; align-items: center; gap: 10px;">
-            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; font-weight: 600; color: var(--text-main);">
+            <label
+              style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; font-weight: 600; color: var(--text-main);">
               <input type="checkbox" id="check-all-lesson-vocab" style="width: 16px; height: 16px;">
               <span>Chọn tất cả</span>
             </label>
-            <button type="button" id="btn-batch-remove-vocab" class="btn btn-danger btn-sm" style="display: none; height: 32px; padding: 0 10px; font-size: 13px;">
+            <button type="button" id="btn-batch-remove-vocab" class="btn btn-danger btn-sm"
+              style="display: none; height: 32px; padding: 0 10px; font-size: 13px;">
               ❌ Gỡ (<span id="selected-vocab-count">0</span>) từ đã chọn
             </button>
           </div>
 
-          <button type="button" id="btn-open-add-vocab-modal" class="btn btn-primary btn-sm" style="height: 32px; padding: 0 12px; font-size: 13px;">
+          <button type="button" id="btn-open-add-vocab-modal" class="btn btn-primary btn-sm"
+            style="height: 32px; padding: 0 12px; font-size: 13px;">
             ➕ Thêm từ từ kho
           </button>
         </div>
@@ -599,7 +658,8 @@
       <div class="modal-header">
         <div>
           <h3 class="modal-title">Thêm Từ Vựng Từ Kho Vào Bài Học</h3>
-          <span style="font-size: 13px; color: var(--text-muted);">Tìm kiếm và tích chọn các từ có sẵn trong kho để gán vào bài</span>
+          <span style="font-size: 13px; color: var(--text-muted);">Tìm kiếm và tích chọn các từ có sẵn trong kho để gán
+            vào bài</span>
         </div>
         <button type="button" class="modal-close" data-close="modal-add-vocab-to-lesson">&times;</button>
       </div>
@@ -608,7 +668,8 @@
 
         <!-- Bộ lọc & tìm kiếm -->
         <div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
-          <input type="text" id="search-warehouse-vocab" class="form-control" placeholder="Tìm theo chữ Hán, Pinyin hoặc nghĩa tiếng Việt..." style="flex: 1; min-width: 180px;">
+          <input type="text" id="search-warehouse-vocab" class="form-control"
+            placeholder="Tìm theo chữ Hán, Pinyin hoặc nghĩa tiếng Việt..." style="flex: 1; min-width: 180px;">
           <select id="filter-warehouse-hsk" class="form-control" style="width: 120px;">
             <option value="all">Tất cả HSK</option>
             <option value="1">HSK 1</option>
@@ -644,12 +705,15 @@
         </div>
 
         <!-- Thanh công cụ thao tác chọn nhanh & Hướng dẫn Shift + Click -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding: 6px 10px; background: var(--bg-subtle); border-radius: 8px; flex-wrap: wrap; gap: 8px;">
+        <div
+          style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding: 6px 10px; background: var(--bg-subtle); border-radius: 8px; flex-wrap: wrap; gap: 8px;">
           <div style="display: flex; align-items: center; gap: 8px;">
-            <button type="button" id="btn-select-all-filtered-vocab" class="btn btn-outline btn-sm" style="height: 28px; padding: 0 10px; font-size: 12px;">
+            <button type="button" id="btn-select-all-filtered-vocab" class="btn btn-outline btn-sm"
+              style="height: 28px; padding: 0 10px; font-size: 12px;">
               ✅ Chọn tất cả kết quả đang lọc
             </button>
-            <button type="button" id="btn-deselect-all-vocab" class="btn btn-outline btn-sm" style="height: 28px; padding: 0 10px; font-size: 12px;">
+            <button type="button" id="btn-deselect-all-vocab" class="btn btn-outline btn-sm"
+              style="height: 28px; padding: 0 10px; font-size: 12px;">
               ❎ Bỏ chọn tất cả
             </button>
           </div>
@@ -707,7 +771,8 @@
         <div id="slide-modal-alert" class="alert"></div>
 
         <!-- Thanh giám sát dung lượng Storage (Gói Free 1GB) -->
-        <div style="background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px;">
+        <div
+          style="background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <span style="font-size: 13px; font-weight: 700; color: var(--text-main);">
               📊 Dung lượng lưu trữ Slide (Gói miễn phí 1 GB)
@@ -717,12 +782,14 @@
             </span>
           </div>
           <div style="width: 100%; height: 8px; background: rgba(0,0,0,0.1); border-radius: 999px; overflow: hidden;">
-            <div id="slide-storage-bar" style="width: 0%; height: 100%; background: var(--primary); transition: width 0.3s;"></div>
+            <div id="slide-storage-bar"
+              style="width: 0%; height: 100%; background: var(--primary); transition: width 0.3s;"></div>
           </div>
         </div>
 
         <!-- Form Tải Slide Lên -->
-        <form id="form-upload-slide" style="background: var(--bg-card); border: 1.5px dashed var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 20px;">
+        <form id="form-upload-slide"
+          style="background: var(--bg-card); border: 1.5px dashed var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 20px;">
           <div style="font-weight: 700; font-size: 14px; margin-bottom: 10px; color: var(--text-main);">
             📤 Tải lên tài liệu slide mới
           </div>
@@ -730,20 +797,26 @@
           <div style="display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px; margin-bottom: 10px;">
             <div>
               <label class="form-label" for="slide-title-input" style="font-size: 12px;">Tiêu đề slide *</label>
-              <input type="text" id="slide-title-input" class="form-control" placeholder="Ví dụ: Slide Ngữ pháp & Mẫu câu" required style="height: 38px;">
+              <input type="text" id="slide-title-input" class="form-control"
+                placeholder="Ví dụ: Slide Ngữ pháp & Mẫu câu" required style="height: 38px;">
             </div>
             <div>
-              <label class="form-label" for="slide-file-input" style="font-size: 12px;">Chọn file (.pdf, .pptx, .ppt) *</label>
-              <input type="file" id="slide-file-input" class="form-control" accept=".pdf,.pptx,.ppt,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation" required style="height: 38px; padding: 4px 8px; font-size: 12px;">
+              <label class="form-label" for="slide-file-input" style="font-size: 12px;">Chọn file (.pdf, .pptx, .ppt)
+                *</label>
+              <input type="file" id="slide-file-input" class="form-control"
+                accept=".pdf,.pptx,.ppt,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                required style="height: 38px; padding: 4px 8px; font-size: 12px;">
             </div>
           </div>
 
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
             <div style="font-size: 12px; color: var(--text-muted); line-height: 1.4;">
-              💡 <strong>Khuyên dùng:</strong> <em>Nên xuất slide sang định dạng <strong>PDF</strong> để học sinh có thể xem trực tiếp ngay trên trang web/điện thoại. File PowerPoint (.pptx) chỉ hỗ trợ tải về.</em>
+              💡 <strong>Khuyên dùng:</strong> <em>Nên xuất slide sang định dạng <strong>PDF</strong> để học sinh có thể
+                xem trực tiếp ngay trên trang web/điện thoại. File PowerPoint (.pptx) chỉ hỗ trợ tải về.</em>
               <br>Giới hạn tối đa: <strong>20 MB / file</strong>.
             </div>
-            <button type="submit" id="btn-submit-upload-slide" class="btn btn-primary btn-sm" style="height: 36px; padding: 0 16px; font-size: 13px;">
+            <button type="submit" id="btn-submit-upload-slide" class="btn btn-primary btn-sm"
+              style="height: 36px; padding: 0 16px; font-size: 13px;">
               Tải lên bài học
             </button>
           </div>
@@ -800,7 +873,8 @@
           <div class="lr-ed-meta-grid">
             <div class="form-group" style="margin: 0; grid-column: span 2;">
               <label class="form-label" for="lr-ed-title" style="font-size: 12.5px;">Tiêu đề bài ôn cuối bài *</label>
-              <input type="text" id="lr-ed-title" class="form-control" placeholder="Ví dụ: Bài ôn cuối Bài 1: 你好" maxlength="250">
+              <input type="text" id="lr-ed-title" class="form-control" placeholder="Ví dụ: Bài ôn cuối Bài 1: 你好"
+                maxlength="250">
             </div>
             <div class="form-group" style="margin: 0;">
               <label class="form-label" for="lr-ed-pass" style="font-size: 12.5px;">Ngưỡng đạt (%)</label>
@@ -809,29 +883,36 @@
           </div>
 
           <div class="form-group" style="margin: 10px 0 12px 0;">
-            <label class="form-label" for="lr-ed-desc" style="font-size: 12.5px;">Hướng dẫn / Ghi chú cho học viên (tuỳ chọn)</label>
-            <textarea id="lr-ed-desc" class="form-control" rows="2" placeholder="Lời nhắc hoặc hướng dẫn ôn tập trước khi làm bài..."></textarea>
+            <label class="form-label" for="lr-ed-desc" style="font-size: 12.5px;">Hướng dẫn / Ghi chú cho học viên (tùy
+              chọn — Enter để xuống dòng)</label>
+            <textarea id="lr-ed-desc" class="form-control tn-auto-textarea" rows="3" data-max-len="2000"
+              placeholder="Lời nhắc hoặc hướng dẫn ôn tập trước khi làm bài..."></textarea>
           </div>
 
           <div class="lr-ed-publish-bar">
             <label class="lr-publish-switch-label" for="lr-ed-published">
-              <input type="checkbox" id="lr-ed-published" style="width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer;">
-              <span style="font-weight: 700; font-size: 13.5px; color: var(--text-main);">Hiển thị bài ôn cho học viên (Tab 5)</span>
+              <input type="checkbox" id="lr-ed-published"
+                style="width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer;">
+              <span style="font-weight: 700; font-size: 13.5px; color: var(--text-main);">Hiển thị bài ôn cho học viên
+                (Tab 5)</span>
             </label>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               <span id="lr-publish-status-pill" class="lr-pub-pill is-draft">🟡 Bản nháp</span>
-              <span class="lr-pub-stat">Tổng: <strong id="lr-stat-q-count">0</strong> câu · <strong id="lr-stat-total-xp" style="color: #eab308;">0</strong> XP</span>
+              <span class="lr-pub-stat">Tổng: <strong id="lr-stat-q-count">0</strong> câu · <strong
+                  id="lr-stat-total-xp" style="color: #eab308;">0</strong> XP</span>
             </div>
           </div>
         </div>
 
         <!-- Thanh công cụ dính trên cùng để thêm nhanh 10 dạng bài -->
         <div class="lr-editor-toolbar-sticky">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
             <span id="lr-editor-quick-hint" style="font-size: 12.5px; font-weight: 700; color: var(--text-main);">
               Thêm nhanh câu hỏi (10 dạng bài):
             </span>
-            <button type="button" id="lr-btn-quick-vocab" class="btn btn-outline btn-sm" style="font-size: 12px; height: 30px;">
+            <button type="button" id="lr-btn-quick-vocab" class="btn btn-outline btn-sm"
+              style="font-size: 12px; height: 30px;">
               ✨ Tạo nhanh từ từ vựng bài
             </button>
           </div>
@@ -885,9 +966,10 @@
   <script src="../js/datetime-vn.js?v=1.0"></script>
   <script src="../js/auth.js?v=6.4"></script>
   <script src="../js/xp.js?v=5.0"></script>
-  <script src="../js/admin.js?v=8.9"></script>
-  <script src="../js/lesson-review-shared.js?v=1.0"></script>
-  <script src="../js/admin-lesson-review.js?v=1.0"></script>
+  <script src="../js/admin.js?v=9.1"></script>
+  <script src="../js/lesson-review-shared.js?v=1.2"></script>
+  <script src="../js/admin-lesson-review.js?v=1.1"></script>
   <script src="../js/admin-curriculums.js?v=5.0"></script>
 </body>
+
 </html>

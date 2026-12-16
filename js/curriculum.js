@@ -224,6 +224,26 @@ document.addEventListener('DOMContentLoaded', async function () {
 
         const href = lesson.isUnlocked ? `lesson.html?id=${encodeURIComponent(lesson.id)}&class_id=${encodeURIComponent(activeClass.id)}` : 'javascript:void(0)';
 
+        let reviewLineHtml = '';
+        const rs = lesson.reviewSummary || null;
+        if (lesson.isUnlocked && rs && rs.hasReview) {
+          const isLessonNew = Boolean(
+            window.StudentNotifications
+            && typeof window.StudentNotifications.isLessonUnread === 'function'
+            && window.StudentNotifications.isLessonUnread(lesson.id)
+          );
+          const newPill = isLessonNew ? '<span class="badge-notif-new" style="display:inline-flex;margin-right:6px;">Mới</span>' : '';
+          if (Number(rs.attemptsCount || 0) > 0) {
+            const dtStr = (window.DateTimeVN && typeof window.DateTimeVN.formatDateTime === 'function')
+              ? window.DateTimeVN.formatDateTime(rs.lastSubmittedAt, { fallback: '' })
+              : '';
+            const passTxt = rs.isPassed ? 'Đạt' : 'Chưa đạt';
+            reviewLineHtml = `<div class="lr-res-roadmap-line">${newPill}🎯 Bài ôn gần nhất: <strong>${Number(rs.lastScorePercent ?? rs.bestScorePercent ?? 0)}% · ${passTxt}</strong>${dtStr ? ` · ${esc(dtStr)}` : ''} (Cao nhất: ${Number(rs.bestScorePercent || 0)}%)</div>`;
+          } else {
+            reviewLineHtml = `<div class="lr-res-roadmap-line is-empty">🎯 Chưa làm bài ôn</div>`;
+          }
+        }
+
         return `
           <a href="${href}" class="roadmap-item ${nodeClass}">
             <div class="roadmap-node-badge">${esc(badgeIcon)}</div>
@@ -233,6 +253,7 @@ document.addEventListener('DOMContentLoaded', async function () {
                 <span style="font-size: 12px; color: #ca8a04; font-weight: 600;">+${Number(lesson.reward_xp || 50)} XP</span>
               </div>
               <div class="roadmap-title-vi">${esc(lesson.title_vi || '')}</div>
+              ${reviewLineHtml}
               <div style="margin-top: 6px; display: flex; justify-content: space-between; align-items: center;">
                 <div>${statusHtml}</div>
                 <div>${actionBtn}</div>

@@ -787,8 +787,8 @@ window.AdminCustomAssignment = (function () {
             <div data-role="type-editor-host">${typeEditorHtml}</div>
 
             <div style="margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border-color);">
-              <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Giải thích sau khi làm (tùy chọn):</label>
-              <input type="text" class="form-control ca-q-explanation" data-idx="${idx}" value="${shared.escapeHtml(q.explanation || '')}" maxlength="${shared.LIMITS.EXPLANATION}" placeholder="Giải thích ngữ pháp, nghĩa từ hoặc mẹo nhớ..." ${disabledAttr} style="height: 36px; font-size: 13px;">
+              <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Giải thích sau khi làm (tùy chọn — Enter để xuống dòng):</label>
+              <textarea class="form-control tn-auto-textarea ca-q-explanation" data-idx="${idx}" rows="3" data-max-len="${shared.LIMITS.EXPLANATION}" placeholder="Giải thích ngữ pháp, nghĩa từ hoặc mẹo nhớ..." ${disabledAttr}>${shared.escapeHtml(q.explanation || '')}</textarea>
             </div>
           </div>
         ` : ''}
@@ -1269,6 +1269,9 @@ window.AdminCustomAssignment = (function () {
         state.questions[i].explanation = expInp.value;
         syncQuestionValidationUi(i);
       });
+      if (window.Admin && typeof window.Admin.attachMultilineNoteFields === 'function') {
+        window.Admin.attachMultilineNoteFields(card, { maxLen: shared.LIMITS.EXPLANATION });
+      }
     }
 
     const typeHost = card.querySelector('[data-role="type-editor-host"]');
@@ -2617,7 +2620,10 @@ window.AdminCustomAssignment = (function () {
 
             const parsedPts = ptsInput ? parseFloat(ptsInput.value) : origPts;
             const clampedPts = Math.max(0, Math.min(maxPts, Number.isFinite(parsedPts) ? parsedPts : origPts));
-            const newFbRaw = fbInput ? fbInput.value.trim() : '';
+            const normMultiline = (window.Admin && typeof window.Admin.normalizeMultilineNote === 'function')
+              ? window.Admin.normalizeMultilineNote(fbInput ? fbInput.value : '', 2000)
+              : { text: fbInput ? fbInput.value.trim() : '', isOverLimit: false, length: 0, maxLen: 2000 };
+            const newFbRaw = normMultiline.text;
             const newFbNorm = normTeacherNote(newFbRaw);
 
             const ptsChanged = Math.abs(clampedPts - origPts) > 0.001;
@@ -2629,7 +2635,11 @@ window.AdminCustomAssignment = (function () {
                 question_id: qid,
                 points_awarded: clampedPts,
                 is_correct: clampedPts >= maxPts,
-                teacher_feedback: newFbRaw
+                teacher_feedback: newFbRaw,
+                _overLimit: normMultiline.isOverLimit,
+                _len: normMultiline.length,
+                _maxLen: normMultiline.maxLen,
+                _partLabel: partLabel
               });
             }
             if (ptsChanged || fbChanged) {
@@ -2677,11 +2687,18 @@ window.AdminCustomAssignment = (function () {
             toggleBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
             toggleBtn.textContent = isHidden ? '▲ Ẩn khung sửa' : '✏️ Sửa điểm / Ghi chú';
             if (isHidden) {
+              if (window.Admin && typeof window.Admin.attachMultilineNoteFields === 'function') {
+                window.Admin.attachMultilineNoteFields(panel, { maxLen: 2000 });
+              }
               const fbInp = panel.querySelector('.ca-manual-fb');
               if (fbInp) fbInp.focus();
             }
           });
         });
+
+        if (window.Admin && typeof window.Admin.attachMultilineNoteFields === 'function') {
+          window.Admin.attachMultilineNoteFields(bodyEl, { maxLen: 2000 });
+        }
 
         bodyEl.querySelectorAll('.ca-manual-pts, .ca-manual-fb').forEach(inp => {
           inp.addEventListener('input', updateCustomCorrectionsPreview);
@@ -2695,7 +2712,17 @@ window.AdminCustomAssignment = (function () {
           saveBtn.addEventListener('click', async () => {
             const { toSubmit, changedLabels } = collectCustomGradeChanges();
             const sendNotif = sendNotifChk ? sendNotifChk.checked : true;
-            if (toSubmit.length === 0) {
+            const overItem = toSubmit.find(x => x._overLimit);
+            if (overItem) {
+              const al = el('ca-manual-grade-alert');
+              if (al) {
+                al.className = 'alert alert-danger show';
+                al.textContent = `Ghi chú của ${overItem._partLabel} vượt quá ${overItem._maxLen} ký tự (${overItem._len}/${overItem._maxLen}). Vui lòng rút gọn trước khi lưu.`;
+              }
+              return;
+            }
+            const cleanSubmit = toSubmit.map(({ _overLimit, _len, _maxLen, _partLabel, ...rest }) => rest);
+            if (cleanSubmit.length === 0) {
               const al = el('ca-manual-grade-alert');
               if (al) {
                 al.className = 'alert alert-info show';
@@ -2706,7 +2733,7 @@ window.AdminCustomAssignment = (function () {
             try {
               saveBtn.disabled = true;
               saveBtn.textContent = '⏳ Đang lưu...';
-              const gradeRes = await window.Admin.gradeCustomAttemptAnswers(att.id, toSubmit, {
+              const gradeRes = await window.Admin.gradeCustomAttemptAnswers(att.id, cleanSubmit, {
                 sendNotification: sendNotif
               });
               await openStudentAttemptDetailView(att.id);
@@ -2919,8 +2946,8 @@ window.AdminCustomAssignment = (function () {
                 <input type="number" step="0.5" min="0" max="${maxPts}" class="form-control ca-manual-pts" value="${earnedPts}" style="min-height: 38px; font-size: 14px;">
               </div>
               <div>
-                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Sửa lỗi / ghi chú cho học viên (tùy chọn):</label>
-                <input type="text" class="form-control ca-manual-fb" value="${shared.escapeHtml(existingFb)}" placeholder="Ghi lỗi sai, cách sửa đúng hoặc lời giải thích..." style="min-height: 38px; font-size: 14px;">
+                <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Sửa lỗi / ghi chú cho học viên (tùy chọn — Enter để xuống dòng):</label>
+                <textarea class="form-control tn-auto-textarea ca-manual-fb" rows="3" data-max-len="2000" placeholder="Ghi lỗi sai, cách sửa đúng hoặc lời giải thích...">${shared.escapeHtml(existingFb)}</textarea>
               </div>
             </div>
           </div>

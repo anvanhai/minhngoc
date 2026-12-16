@@ -10036,3 +10036,781 @@ body.stu-modal-open {
   line-height: 1.5;
   color: var(--text-muted);
 }
+
+/* ============================================================================
+   VIỆC 1: POPUP KẾT QUẢ BÀI ÔN CUỐI BÀI & ĐIỂM BỀN VỮNG (.lr-res-*)
+   ============================================================================ */
+.lr-res-overlay {
+  z-index: 1200 !important;
+  background: rgba(15, 23, 42, 0.72);
+  overscroll-behavior: contain;
+}
+
+.lr-res-card {
+  width: 100%;
+  max-width: 480px;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+  max-height: 90dvh;
+}
+
+.lr-res-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.lr-res-eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.lr-res-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--text-main);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.lr-res-close-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 24px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+.lr-res-close-btn:hover,
+.lr-res-close-btn:focus-visible {
+  background: var(--bg-subtle);
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.lr-res-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  flex: 1 1 auto;
+}
+
+.lr-res-hero {
+  text-align: center;
+  padding: 18px 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-subtle);
+}
+
+.lr-res-hero.is-pass {
+  background: #ecfdf5;
+  border-color: #16a34a;
+}
+
+[data-theme="dark"] .lr-res-hero.is-pass {
+  background: #052e16;
+  border-color: #22c55e;
+}
+
+.lr-res-hero.is-fail {
+  background: #fff7ed;
+  border-color: #ea580c;
+}
+
+[data-theme="dark"] .lr-res-hero.is-fail {
+  background: #431407;
+  border-color: #f97316;
+}
+
+.lr-res-score-big {
+  font-size: 48px;
+  font-weight: 900;
+  line-height: 1.05;
+  color: var(--text-main);
+}
+
+.lr-res-hero.is-pass .lr-res-score-big {
+  color: #166534;
+}
+
+[data-theme="dark"] .lr-res-hero.is-pass .lr-res-score-big {
+  color: #86efac;
+}
+
+.lr-res-hero.is-fail .lr-res-score-big {
+  color: #9a3412;
+}
+
+[data-theme="dark"] .lr-res-hero.is-fail .lr-res-score-big {
+  color: #fdba74;
+}
+
+.lr-res-ratio {
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.lr-res-status-row {
+  margin-top: 10px;
+}
+
+.lr-res-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.lr-res-badge.is-pass {
+  background: #166534;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .lr-res-badge.is-pass {
+  background: #86efac;
+  color: #052e16;
+}
+
+.lr-res-badge.is-fail {
+  background: #9a3412;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .lr-res-badge.is-fail {
+  background: #fdba74;
+  color: #431407;
+}
+
+.lr-res-encourage {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-main);
+}
+
+.lr-res-xp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #d97706;
+}
+
+[data-theme="dark"] .lr-res-xp-pill {
+  background: #451a03;
+  color: #fde68a;
+  border-color: #f59e0b;
+}
+
+.lr-res-stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.lr-res-stat-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+}
+
+.lr-res-stat-k {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.lr-res-stat-v {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.lr-res-error-msg {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text-main);
+}
+
+.lr-res-error-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.lr-res-footer {
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lr-res-action-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+/* Thanh điểm bài ôn bền vững trên trang bài học, dashboard & lộ trình */
+.lr-res-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.lr-res-strip-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.lr-res-strip-btn {
+  min-height: 36px;
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.lr-res-persist-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-color);
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.lr-res-persist-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.lr-res-persist-link {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.lr-res-persist-link:hover {
+  text-decoration: underline;
+}
+
+.lr-res-roadmap-line {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-main);
+  line-height: 1.4;
+}
+
+.lr-res-roadmap-line.is-empty {
+  color: var(--text-muted);
+}
+
+.notif-popup-item.is-review-result {
+  border-left: 4px solid #16a34a;
+}
+
+[data-theme="dark"] .notif-popup-item.is-review-result {
+  border-left-color: #22c55e;
+}
+
+@media (max-width: 600px) {
+  .lr-res-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .lr-res-card {
+    max-width: 100%;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .lr-res-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .lr-res-action-btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .lr-res-strip-btn {
+    min-height: 44px;
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* ============================================================================
+   VIỆC 2: Ô NHẬN XÉT NHIỀU DÒNG TỰ GIÃN & HIỂN THỊ GIỮ XUỐNG DÒNG (.tn-*)
+   ============================================================================ */
+.tn-auto-textarea {
+  resize: vertical;
+  min-height: 76px;
+  max-height: 240px;
+  line-height: 1.5;
+  font-family: inherit;
+  font-size: 14px;
+  padding: 9px 12px;
+  box-sizing: border-box;
+  width: 100%;
+  transition: border-color 0.15s ease;
+}
+
+.tn-auto-textarea.is-over-limit {
+  border-color: var(--danger, #dc2626) !important;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.18);
+}
+
+.tn-counter {
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: right;
+  line-height: 1.3;
+}
+
+.tn-counter.is-over {
+  color: #b91c1c;
+  font-weight: 800;
+}
+
+[data-theme="dark"] .tn-counter.is-over {
+  color: #fca5a5;
+}
+
+.tn-prewrap,
+.corr-teacher-note-box {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 600px) {
+  .tn-auto-textarea {
+    font-size: 16px !important;
+    min-height: 82px;
+    scroll-margin-bottom: 120px;
+  }
+}
+
+/* ============================================================================
+   VIỆC 3: NHIỀU FILE NHẬN XÉT GIỌNG NÓI CỦA GIÁO VIÊN (.mvf-*)
+   ============================================================================ */
+.mvf-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mvf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mvf-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-main);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mvf-count-badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.mvf-saved-badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: #166534;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+[data-theme="dark"] .mvf-saved-badge {
+  color: #86efac;
+  background: #14532d;
+  border-color: #22c55e;
+}
+
+.mvf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mvf-empty {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-color);
+}
+
+.mvf-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-color);
+}
+
+.mvf-item.is-draft {
+  border-color: #2563eb;
+}
+
+.mvf-item.is-error {
+  border-color: #dc2626;
+}
+
+.mvf-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mvf-num-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  background: #1e3a8a;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .mvf-num-badge {
+  background: #3b82f6;
+  color: #0f172a;
+}
+
+.mvf-label-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 13.5px;
+  padding: 6px 10px;
+  min-height: 36px;
+}
+
+.mvf-status-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.mvf-status-pill.is-saved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.mvf-status-pill.is-draft {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.mvf-status-pill.is-uploading,
+.mvf-status-pill.is-uploaded {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mvf-status-pill.is-error {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+[data-theme="dark"] .mvf-status-pill.is-saved {
+  background: #14532d;
+  color: #bbf7d0;
+}
+
+[data-theme="dark"] .mvf-status-pill.is-draft {
+  background: #1e3a8a;
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .mvf-status-pill.is-uploading,
+[data-theme="dark"] .mvf-status-pill.is-uploaded {
+  background: #78350f;
+  color: #fde68a;
+}
+
+[data-theme="dark"] .mvf-status-pill.is-error {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.mvf-safari-warn {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #fef3c7;
+  color: #78350f;
+  border: 1px solid #f59e0b;
+}
+
+[data-theme="dark"] .mvf-safari-warn {
+  background: #451a03;
+  color: #fde68a;
+  border-color: #d97706;
+}
+
+.mvf-player-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.mvf-draft-audio {
+  width: 100%;
+  max-width: 420px;
+  height: 36px;
+  display: block;
+}
+
+.mvf-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-color);
+  overflow: hidden;
+}
+
+.mvf-progress-bar {
+  height: 100%;
+  background: #2563eb;
+  transition: width 0.2s ease;
+}
+
+.mvf-item-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .mvf-item-error {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.mvf-retry-btn {
+  min-height: 36px;
+  flex-shrink: 0;
+}
+
+.mvf-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mvf-ctrl-btn {
+  font-size: 12px;
+  padding: 5px 10px;
+  min-height: 34px;
+}
+
+.mvf-ctrl-danger {
+  color: #b91c1c;
+  border-color: #f87171;
+}
+
+[data-theme="dark"] .mvf-ctrl-danger {
+  color: #fca5a5;
+  border-color: #ef4444;
+}
+
+.mvf-recorder-status,
+.mvf-upload-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.mvf-upload-bar {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+[data-theme="dark"] .mvf-recorder-status {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+[data-theme="dark"] .mvf-upload-bar {
+  background: #1e3a8a;
+  color: #bfdbfe;
+}
+
+.mvf-timer {
+  font-family: monospace;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.mvf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mvf-action-btn {
+  font-size: 12.5px;
+  min-height: 38px;
+}
+
+.mvf-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Danh sách nhiều lời nhận xét giọng nói phía học viên */
+.mvf-student-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mvf-student-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.mvf-student-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .mvf-label-input {
+    font-size: 16px !important;
+    min-height: 44px;
+    flex-basis: 100%;
+  }
+  .mvf-action-btn,
+  .mvf-ctrl-btn,
+  .mvf-retry-btn {
+    min-height: 44px;
+    font-size: 13px;
+  }
+  .mvf-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .mvf-toolbar .mvf-action-btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .mvf-draft-audio {
+    max-width: 100%;
+  }
+}

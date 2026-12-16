@@ -2031,8 +2031,8 @@ window.StudentCustomAssignment = (function () {
             const cleanTeacherNote = shared.safeStr(it.teacher_feedback || (corr && corr.note) || '', '').trim();
             const teacherNoteHtml = cleanTeacherNote
               ? (hasCorr
-                ? `<div class="corr-teacher-note-box"><span class="corr-teacher-note-label">✏️ Cô ghi:</span> <span class="corr-teacher-note-text">${shared.escapeHtml(cleanTeacherNote)}</span></div>`
-                : `<div style="font-size: 12.5px; color: var(--primary); margin-top: 6px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(cleanTeacherNote)}</div>`)
+                ? `<div class="corr-teacher-note-box tn-prewrap"><span class="corr-teacher-note-label">✏️ Cô ghi:</span> <span class="corr-teacher-note-text">${shared.escapeHtml(cleanTeacherNote)}</span></div>`
+                : `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--primary); margin-top: 6px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(cleanTeacherNote)}</div>`)
               : '';
 
             let stBadge = '<span class="import-badge-pill is-warn">⏳ Chờ chấm</span>';
@@ -2071,7 +2071,7 @@ window.StudentCustomAssignment = (function () {
                       ${variants.length > 0 ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Đáp án thay thế:</strong> <span class="dict-prewrap">${shared.escapeHtml(variants.join(' / '))}</span></div>` : ''}
                       ${ans && ans.script_pinyin ? `<div style="font-size: 12.5px; color: var(--text-main);"><strong>Phiên âm:</strong> <span class="dict-prewrap">${shared.escapeHtml(ans.script_pinyin)}</span></div>` : ''}
                       ${ans && ans.meaning_vi ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Nghĩa:</strong> ${shared.escapeHtml(ans.meaning_vi)}</div>` : ''}
-                      ${exp ? `<div style="font-size: 12.5px; color: var(--text-muted);">💡 ${shared.escapeHtml(exp)}</div>` : ''}
+                      ${exp ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--text-muted);">💡 ${shared.escapeHtml(exp)}</div>` : ''}
                       ${audioPath ? `
                         <div class="ca-dict-res-audio-wrap" style="margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                           <button type="button" class="btn btn-outline btn-sm ca-dict-res-replay-btn" data-audio-path="${shared.escapeHtml(audioPath)}">🔊 Nghe lại âm thanh</button>
@@ -2103,7 +2103,7 @@ window.StudentCustomAssignment = (function () {
                 <div style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
                 <div style="font-size: 13px; color: var(--text-main);">Câu trả lời của bạn: <strong>${shared.escapeHtml(yourAns)}</strong></div>
                 ${rightAns ? `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">Đáp án đúng: <strong>${shared.escapeHtml(rightAns)}</strong></div>` : ''}
-                ${exp ? `<div style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">💡 ${shared.escapeHtml(exp)}</div>` : ''}
+                ${exp ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">💡 ${shared.escapeHtml(exp)}</div>` : ''}
                 ${teacherNoteHtml}
               </div>
             `;

@@ -1194,15 +1194,51 @@
   function mountLessonReviewPlayer(rootEl, {
     mode = 'student', // 'student' | 'preview'
     lessonId = null,
+    lessonMeta = null,
     review = {},
     questions = [],
     progress = null,
     onCheckQuestion = null,
     onSubmitReview = null,
+    onReviewSubmitted = null,
+    onResultPopupShown = null,
+    onBackToLesson = null,
     resolveAudioUrl = null,
     onXpAwarded = null
   }) {
     if (!rootEl) return null;
+
+    function generateSubmissionUuid() {
+      try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+          return crypto.randomUUID();
+        }
+      } catch (_) {}
+      const tpl = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
+      return tpl.replace(/[xy]/g, c => {
+        const r = (Math.random() * 16) | 0;
+        const v = c === 'x' ? r : ((r & 0x3) | 0x8);
+        return v.toString(16);
+      });
+    }
+
+    function formatVnTimeSafe(isoStr) {
+      if (!isoStr) return '';
+      if (global.DateTimeVN && typeof global.DateTimeVN.formatDateTime === 'function') {
+        return global.DateTimeVN.formatDateTime(isoStr, { fallback: '' });
+      }
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleString('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        hourCycle: 'h23',
+        hour: '2-digit',
+        minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      });
+    }
 
     let currentQuestions = (Array.isArray(questions) ? questions : []).map(q => ({ ...q }));
     let viewMode = 'single'; // 'single' | 'list'
@@ -1212,8 +1248,11 @@
     let activeBlankFocus = {};
     let activeMatchLeft = {};
     let summaryResult = null;
+    let summaryFilterMode = 'all'; // 'all' | 'wrong'
     let currentProgress = progress || null;
     let isSubmitting = false;
+    let pendingSubmissionId = generateSubmissionUuid();
+    let activeDialogCleanup = null;
     const audioUrlCache = new Map();
 
     function resetAttemptState(reshuffleClient = false) {
@@ -1241,10 +1280,331 @@
       activeBlankFocus = {};
       activeMatchLeft = {};
       summaryResult = null;
+      summaryFilterMode = 'all';
       activeIdx = 0;
+      pendingSubmissionId = generateSubmissionUuid();
       currentQuestions.forEach(q => {
         answersMap[q.id] = createDefaultResponse(q);
       });
+    }
+
+    function closeActiveDialog() {
+      if (typeof activeDialogCleanup === 'function') {
+        activeDialogCleanup();
+        activeDialogCleanup = null;
+      }
+      ['modal-lr-result-popup', 'modal-lr-error-popup'].forEach(id => {
+        const elDlg = document.getElementById(id);
+        if (elDlg) elDlg.remove();
+      });
+    }
+
+    function bindDialogAccessibility(overlayEl, onClose) {
+      const prevFocused = document.activeElement;
+      const getFocusable = () => Array.from(
+        overlayEl.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      ).filter(node => node.offsetParent !== null || node.getClientRects().length > 0);
+
+      const onKeyDown = (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+          return;
+        }
+        if (e.key === 'Tab') {
+          const list = getFocusable();
+          if (list.length === 0) return;
+          const first = list[0];
+          const last = list[list.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      };
+
+      document.addEventListener('keydown', onKeyDown);
+      setTimeout(() => {
+        const list = getFocusable();
+        if (list.length > 0) {
+          try { list[0].focus(); } catch (_) {}
+        }
+      }, 20);
+
+      activeDialogCleanup = () => {
+        document.removeEventListener('keydown', onKeyDown);
+        if (prevFocused && typeof prevFocused.focus === 'function') {
+          try { prevFocused.focus(); } catch (_) {}
+        }
+      };
+    }
+
+    function openResultPopup(res) {
+      if (!res || typeof res !== 'object') return;
+      closeActiveDialog();
+
+      const passed = Boolean(res.is_passed);
+      const scorePct = Number(res.score_percent ?? 0);
+      const correctCnt = Number(res.correct_count ?? 0);
+      const totalQ = Number(res.total_questions ?? currentQuestions.length ?? 0);
+      const passPct = Number(res.pass_score_percent ?? review.pass_score_percent ?? 60);
+      const bestPct = Number(res.best_score_percent ?? scorePct);
+      const attemptsCnt = Number(res.attempts_count ?? (currentProgress ? currentProgress.attempts_count : 1) ?? 1);
+      const xpAwarded = Number(res.xp_awarded ?? 0);
+      const items = Array.isArray(res.items) ? res.items : [];
+      const wrongCount = items.filter(it => !it.is_correct).length;
+      const isPreview = mode === 'preview';
+
+      const lOrder = Number(res.lesson_order ?? (lessonMeta && lessonMeta.order_index) ?? 0);
+      const lTitleZh = safeStr(res.lesson_title_zh || (lessonMeta && lessonMeta.title_zh) || '', '');
+      const lessonLabel = lOrder > 0
+        ? `Bài ${lOrder}${lTitleZh ? `: ${lTitleZh}` : ''}`
+        : safeStr(res.review_title || review.title || 'Bài ôn cuối bài');
+
+      const overlay = document.createElement('div');
+      overlay.id = 'modal-lr-result-popup';
+      overlay.className = 'modal-overlay active lr-res-overlay';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.setAttribute('aria-labelledby', 'lr-res-popup-title');
+
+      const card = document.createElement('div');
+      card.className = 'modal-card lr-res-card';
+
+      // Header
+      const header = document.createElement('div');
+      header.className = 'lr-res-header';
+      const headLeft = document.createElement('div');
+      const eyebrow = document.createElement('div');
+      eyebrow.className = 'lr-res-eyebrow';
+      eyebrow.textContent = isPreview ? '👁️ Xem trước kết quả bài ôn' : '🎯 Kết quả bài ôn cuối bài';
+      const titleEl = document.createElement('h3');
+      titleEl.id = 'lr-res-popup-title';
+      titleEl.className = 'lr-res-title';
+      titleEl.textContent = lessonLabel;
+      headLeft.appendChild(eyebrow);
+      headLeft.appendChild(titleEl);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'lr-res-close-btn';
+      closeBtn.setAttribute('aria-label', 'Đóng hộp thoại kết quả');
+      closeBtn.textContent = '×';
+      header.appendChild(headLeft);
+      header.appendChild(closeBtn);
+      card.appendChild(header);
+
+      // Body
+      const body = document.createElement('div');
+      body.className = 'lr-res-body';
+
+      const hero = document.createElement('div');
+      hero.className = `lr-res-hero ${passed ? 'is-pass' : 'is-fail'}`;
+
+      const scoreNum = document.createElement('div');
+      scoreNum.className = 'lr-res-score-big';
+      scoreNum.textContent = `${scorePct}%`;
+      hero.appendChild(scoreNum);
+
+      const ratioEl = document.createElement('div');
+      ratioEl.className = 'lr-res-ratio';
+      ratioEl.textContent = `${correctCnt}/${totalQ} câu đúng`;
+      hero.appendChild(ratioEl);
+
+      const statusRow = document.createElement('div');
+      statusRow.className = 'lr-res-status-row';
+      const badge = document.createElement('span');
+      badge.className = `lr-res-badge ${passed ? 'is-pass' : 'is-fail'}`;
+      badge.textContent = passed ? `✓ Đạt (ngưỡng ≥ ${passPct}%)` : `✗ Chưa đạt (cần ≥ ${passPct}%)`;
+      statusRow.appendChild(badge);
+      hero.appendChild(statusRow);
+
+      if (!passed) {
+        const encourage = document.createElement('p');
+        encourage.className = 'lr-res-encourage';
+        encourage.textContent = 'Đừng nản nhé! Hãy xem lại các câu chưa đúng rồi làm lại để nâng điểm cao hơn.';
+        hero.appendChild(encourage);
+      }
+
+      if (!isPreview && xpAwarded > 0) {
+        const xpPill = document.createElement('div');
+        xpPill.className = 'lr-res-xp-pill';
+        xpPill.textContent = `⚡ Vừa nhận +${xpAwarded} XP`;
+        hero.appendChild(xpPill);
+      }
+      body.appendChild(hero);
+
+      // Stats grid (điểm cao nhất, số lần làm)
+      const statsGrid = document.createElement('div');
+      statsGrid.className = 'lr-res-stats-grid';
+      const statBest = document.createElement('div');
+      statBest.className = 'lr-res-stat-item';
+      const sbK = document.createElement('span');
+      sbK.className = 'lr-res-stat-k';
+      sbK.textContent = 'Điểm cao nhất';
+      const sbV = document.createElement('strong');
+      sbV.className = 'lr-res-stat-v';
+      sbV.textContent = `${bestPct}%`;
+      statBest.appendChild(sbK);
+      statBest.appendChild(sbV);
+
+      const statAtt = document.createElement('div');
+      statAtt.className = 'lr-res-stat-item';
+      const saK = document.createElement('span');
+      saK.className = 'lr-res-stat-k';
+      saK.textContent = 'Số lần đã làm';
+      const saV = document.createElement('strong');
+      saV.className = 'lr-res-stat-v';
+      saV.textContent = `${attemptsCnt} lần`;
+      statAtt.appendChild(saK);
+      statAtt.appendChild(saV);
+
+      statsGrid.appendChild(statBest);
+      statsGrid.appendChild(statAtt);
+      body.appendChild(statsGrid);
+      card.appendChild(body);
+
+      // Footer actions
+      const footer = document.createElement('div');
+      footer.className = 'lr-res-footer';
+
+      if (wrongCount > 0) {
+        const btnWrong = document.createElement('button');
+        btnWrong.type = 'button';
+        btnWrong.className = 'btn btn-outline lr-res-action-btn';
+        btnWrong.textContent = `🔍 Xem câu sai (${wrongCount})`;
+        btnWrong.addEventListener('click', () => {
+          closeActiveDialog();
+          summaryFilterMode = 'wrong';
+          render();
+          const sec = rootEl.querySelector('#lr-summary-breakdown-section');
+          if (sec && typeof sec.scrollIntoView === 'function') {
+            sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+        footer.appendChild(btnWrong);
+      }
+
+      const btnRetry = document.createElement('button');
+      btnRetry.type = 'button';
+      btnRetry.className = 'btn btn-outline lr-res-action-btn';
+      btnRetry.textContent = '🔄 Làm lại';
+      btnRetry.addEventListener('click', () => {
+        closeActiveDialog();
+        resetAttemptState(true);
+        render();
+      });
+      footer.appendChild(btnRetry);
+
+      const btnNext = document.createElement('button');
+      btnNext.type = 'button';
+      btnNext.className = 'btn btn-primary lr-res-action-btn';
+      btnNext.textContent = passed ? '🚀 Học tiếp' : '📖 Về bài học';
+      btnNext.addEventListener('click', () => {
+        closeActiveDialog();
+        if (typeof onBackToLesson === 'function') {
+          onBackToLesson({ passed, res });
+        }
+      });
+      footer.appendChild(btnNext);
+
+      card.appendChild(footer);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+
+      const handleClose = () => closeActiveDialog();
+      closeBtn.addEventListener('click', handleClose);
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) handleClose();
+      });
+      bindDialogAccessibility(overlay, handleClose);
+
+      // Đánh dấu popup thông báo 'review_result' đã hiện ngay lập tức -> tránh hiện 2 popup
+      if (!isPreview && res.notification_id && typeof onResultPopupShown === 'function') {
+        try {
+          void onResultPopupShown(res.notification_id);
+        } catch (_) {}
+      }
+    }
+
+    function openSubmitErrorDialog(err) {
+      closeActiveDialog();
+      const isTimeout = err && err.code === 'TIMEOUT';
+      const isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+      const reason = isOffline
+        ? 'Thiết bị đang mất kết nối mạng. Câu trả lời của bạn vẫn được giữ nguyên — hãy bật mạng rồi bấm Thử lại.'
+        : (isTimeout
+          ? 'Máy chủ phản hồi chậm quá 10 giây. Câu trả lời của bạn vẫn được giữ nguyên — hãy bấm Thử lại.'
+          : formatRpcError(err, 'Không thể gửi kết quả bài ôn lúc này. Câu trả lời của bạn vẫn được giữ nguyên — hãy bấm Thử lại.'));
+
+      const overlay = document.createElement('div');
+      overlay.id = 'modal-lr-error-popup';
+      overlay.className = 'modal-overlay active lr-res-overlay';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.setAttribute('aria-labelledby', 'lr-err-popup-title');
+
+      const card = document.createElement('div');
+      card.className = 'modal-card lr-res-card';
+
+      const header = document.createElement('div');
+      header.className = 'lr-res-header';
+      const titleEl = document.createElement('h3');
+      titleEl.id = 'lr-err-popup-title';
+      titleEl.className = 'lr-res-title';
+      titleEl.textContent = '⚠️ Chưa gửi được kết quả';
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'lr-res-close-btn';
+      closeBtn.setAttribute('aria-label', 'Đóng');
+      closeBtn.textContent = '×';
+      header.appendChild(titleEl);
+      header.appendChild(closeBtn);
+      card.appendChild(header);
+
+      const body = document.createElement('div');
+      body.className = 'lr-res-body';
+      const msgP = document.createElement('p');
+      msgP.className = 'lr-res-error-msg';
+      msgP.textContent = reason;
+      const keepNote = document.createElement('p');
+      keepNote.className = 'lr-res-error-note';
+      keepNote.textContent = 'Toàn bộ câu trả lời bạn đã chọn đều đang được giữ nguyên trong bộ nhớ.';
+      body.appendChild(msgP);
+      body.appendChild(keepNote);
+      card.appendChild(body);
+
+      const footer = document.createElement('div');
+      footer.className = 'lr-res-footer';
+      const btnClose = document.createElement('button');
+      btnClose.type = 'button';
+      btnClose.className = 'btn btn-outline lr-res-action-btn';
+      btnClose.textContent = 'Đóng';
+      const btnRetry = document.createElement('button');
+      btnRetry.type = 'button';
+      btnRetry.className = 'btn btn-primary lr-res-action-btn';
+      btnRetry.textContent = '🔄 Thử lại gửi kết quả';
+      footer.appendChild(btnClose);
+      footer.appendChild(btnRetry);
+      card.appendChild(footer);
+
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+
+      const handleClose = () => closeActiveDialog();
+      closeBtn.addEventListener('click', handleClose);
+      btnClose.addEventListener('click', handleClose);
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) handleClose();
+      });
+      btnRetry.addEventListener('click', () => {
+        closeActiveDialog();
+        void handleSubmitAll();
+      });
+      bindDialogAccessibility(overlay, handleClose);
     }
 
     resetAttemptState(false);
@@ -1610,7 +1970,7 @@
                 <button type="button" class="btn btn-sm ${selfVal === false ? 'btn-danger' : 'btn-outline'} lr-essay-self" data-qid="${escapeHtml(q.id)}" data-ok="false" style="font-size: 12px; padding: 3px 10px;">🔁 Cần ôn lại</button>
               </div>
             ` : ''}
-            ${explanation ? `<div class="lr-explanation-text">💡 <strong>Giải thích:</strong> ${escapeHtml(explanation)}</div>` : ''}
+            ${explanation ? `<div class="lr-explanation-text tn-prewrap">💡 <strong>Giải thích:</strong> ${escapeHtml(explanation)}</div>` : ''}
           </div>
         `;
       }
@@ -1626,7 +1986,7 @@
           </div>
           ${(!isOk && corrStr) ? `<div class="lr-answer-reveal"><strong>Đáp án đúng:</strong> ${escapeHtml(corrStr)}</div>` : ''}
           ${(isOk && q.question_type === 'listening' && ap.transcript) ? `<div class="lr-answer-reveal"><strong>🔊 Nội dung nghe:</strong> ${escapeHtml(ap.transcript)}</div>` : ''}
-          ${explanation ? `<div class="lr-explanation-text">💡 <strong>Giải thích:</strong> ${escapeHtml(explanation)}</div>` : ''}
+          ${explanation ? `<div class="lr-explanation-text tn-prewrap">💡 <strong>Giải thích:</strong> ${escapeHtml(explanation)}</div>` : ''}
         </div>
       `;
     }
@@ -1666,6 +2026,8 @@
       if (!res) return '';
       const passed = Boolean(res.is_passed);
       const items = Array.isArray(res.items) ? res.items : [];
+      const wrongItems = items.filter(it => !it.is_correct);
+      const visibleItems = (summaryFilterMode === 'wrong' && wrongItems.length > 0) ? wrongItems : items;
       const isPreview = mode === 'preview';
 
       return `
@@ -1673,27 +2035,38 @@
           <div class="lr-summary-hero ${passed ? 'is-pass' : 'is-retry'}">
             <div class="lr-summary-score">${res.score_percent ?? 0}%</div>
             <div style="font-size: 18px; font-weight: 800; color: var(--text-main); margin-bottom: 4px;">
-              ${passed ? '🎉 Xuất sắc! Bạn đã hoàn thành tốt bài ôn cuối bài!' : '💪 Cố gắng thêm chút nữa nhé!'}
+              ${passed ? '✓ Đạt · Xuất sắc! Bạn đã hoàn thành tốt bài ôn cuối bài!' : '✗ Chưa đạt · Cố gắng thêm chút nữa nhé!'}
             </div>
             <div style="font-size: 13.5px; color: var(--text-muted);">
               Đúng <strong>${res.correct_count || 0}/${res.total_questions || 0}</strong> câu · Ngưỡng đạt: ≥ ${res.pass_score_percent ?? 60}%
+              ${res.best_score_percent !== undefined ? ` · Cao nhất: <strong>${res.best_score_percent}%</strong> (${res.attempts_count || 1} lần)` : ''}
             </div>
             <div class="lr-summary-xp-row">
               ${isPreview
                 ? `<span class="lr-xp-badge-lg">👁️ Chế độ xem trước · XP quy đổi ước tính: +${res.run_xp_earned || 0} / ${res.max_lesson_xp || 0} XP</span>`
                 : (Number(res.xp_awarded) > 0
                   ? `<span class="lr-xp-badge-lg is-gained">⚡ +${res.xp_awarded} XP mới vừa nhận! (Tổng bài ôn: ${res.xp_awarded_total}/${res.max_lesson_xp} XP)</span>`
-                  : `<span class="lr-xp-badge-lg">⚡ Đã nhận đủ ${res.xp_awarded_total || 0}/${res.max_lesson_xp || 0} XP ở lần đạt cao nhất trước đó · Làm lại miễn phí</span>`)}
+                  : `<span class="lr-xp-badge-lg">⚡ Tổng XP bài ôn đã nhận: ${res.xp_awarded_total || 0}/${res.max_lesson_xp || 0} XP · Làm lại miễn phí</span>`)}
             </div>
             <div style="margin-top: 16px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;">
-              <button type="button" class="btn btn-primary lr-btn-retry-all">🔄 Làm lại bài ôn (Không giới hạn)</button>
+              <button type="button" class="btn btn-primary lr-btn-retry-all">🔄 Làm lại bài ôn</button>
+              <button type="button" class="btn btn-outline lr-btn-reopen-popup">📊 Mở lại bảng điểm</button>
             </div>
           </div>
 
-          <div style="margin-top: 18px;">
-            <h4 style="font-size: 15px; font-weight: 700; margin-bottom: 10px; color: var(--text-main);">📋 Chi tiết từng câu & Giải thích</h4>
+          <div id="lr-summary-breakdown-section" style="margin-top: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+              <h4 style="font-size: 15px; font-weight: 700; margin: 0; color: var(--text-main);">📋 Chi tiết từng câu &amp; Giải thích</h4>
+              ${wrongItems.length > 0 ? `
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  <button type="button" class="btn btn-sm ${summaryFilterMode === 'all' ? 'btn-primary' : 'btn-outline'} lr-btn-sum-filter" data-filter="all">Tất cả (${items.length})</button>
+                  <button type="button" class="btn btn-sm ${summaryFilterMode === 'wrong' ? 'btn-primary' : 'btn-outline'} lr-btn-sum-filter" data-filter="wrong">Chỉ câu sai (${wrongItems.length})</button>
+                </div>
+              ` : ''}
+            </div>
             <div style="display: flex; flex-direction: column; gap: 10px;">
-              ${items.map((it, idx) => {
+              ${visibleItems.map((it) => {
+                const origNum = Number(it.question_order) || (items.indexOf(it) + 1);
                 const tMeta = QUESTION_TYPES[it.question_type] || QUESTION_TYPES.mcq_single;
                 const corrText = formatCorrectSummary(
                   { question_type: it.question_type, question_payload: it.question_payload },
@@ -1703,12 +2076,12 @@
                 return `
                   <div class="lr-breakdown-item ${it.is_correct ? 'is-right' : 'is-wrong'}">
                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
-                      <strong style="font-size: 13.5px;">Câu ${idx + 1} · ${tMeta.icon} ${tMeta.shortLabel}</strong>
+                      <strong style="font-size: 13.5px;">Câu ${origNum} · ${tMeta.icon} ${tMeta.shortLabel}</strong>
                       <span style="font-size: 12.5px; font-weight: 700;">${it.is_correct ? `✅ Đúng (+${it.xp_earned || 0} XP)` : '❌ Chưa đúng'}</span>
                     </div>
                     <div style="font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${escapeHtml(it.prompt_text)}</div>
                     ${corrText ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Đáp án chuẩn:</strong> ${escapeHtml(corrText)}</div>` : ''}
-                    ${expl ? `<div style="font-size: 12.5px; color: var(--text-muted); margin-top: 3px;">💡 ${escapeHtml(expl)}</div>` : ''}
+                    ${expl ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--text-muted); margin-top: 3px;">💡 ${escapeHtml(expl)}</div>` : ''}
                   </div>
                 `;
               }).join('')}
@@ -1722,18 +2095,27 @@
       const answeredCount = currentQuestions.filter(q => hasStudentAnswered(q, answersMap[q.id])).length;
       const totalQ = currentQuestions.length;
 
-      const progressBarHtml = currentProgress ? `
+      const hasPrevAttempts = Boolean(currentProgress && Number(currentProgress.attempts_count || 0) > 0);
+      const lastDateTxt = hasPrevAttempts ? formatVnTimeSafe(currentProgress.last_submitted_at) : '';
+      const passTag = currentProgress && currentProgress.is_passed ? 'Đạt' : 'Chưa đạt';
+      const progressBarHtml = hasPrevAttempts ? `
         <div class="lr-progress-banner">
-          <div>
-            <strong>${currentProgress.is_completed ? '✅ Đã hoàn thành bài ôn' : '📌 Tiến độ cá nhân'}</strong>
+          <div style="font-size: 13px; line-height: 1.5;">
+            <strong>${currentProgress.is_passed ? '✅' : '📝'} Bài ôn gần nhất: ${Number(currentProgress.last_score_percent ?? currentProgress.best_score_percent ?? 0)}% · ${passTag}${lastDateTxt ? ` · ${escapeHtml(lastDateTxt)}` : ''}</strong>
             <span style="margin-left: 8px; color: var(--text-muted); font-size: 12.5px;">
-              Điểm cao nhất: <strong style="color: var(--primary);">${currentProgress.best_score_percent || 0}%</strong>
-              · Số lần làm: <strong>${currentProgress.attempts_count || 0}</strong>
-              · XP đã nhận: <strong style="color: #eab308;">${currentProgress.xp_awarded_total || 0}/${review.total_reward_xp || 0} XP</strong>
+              Cao nhất: <strong style="color: var(--primary);">${Number(currentProgress.best_score_percent || 0)}%</strong>
+              · ${Number(currentProgress.attempts_count || 0)} lần làm
+              ${Number(review.total_reward_xp || 0) > 0 ? `· XP: <strong style="color: #eab308;">${Number(currentProgress.xp_awarded_total || 0)}/${Number(review.total_reward_xp || 0)}</strong>` : ''}
             </span>
           </div>
         </div>
-      ` : '';
+      ` : `
+        <div class="lr-progress-banner">
+          <div style="font-size: 13px; color: var(--text-muted);">
+            🎯 <strong>Chưa làm bài ôn</strong> · Ngưỡng đạt ≥ ${Number(review.pass_score_percent ?? 60)}% · Bấm <strong>Nộp bài &amp; Xem điểm</strong> sau khi hoàn thành các câu hỏi.
+          </div>
+        </div>
+      `;
 
       const topControlsHtml = !summaryResult ? `
         <div class="lr-toolbar">
@@ -1766,13 +2148,16 @@
             }).join('')}
           </div>
         `;
+        const isLastQ = activeIdx >= totalQ - 1;
         const footerNav = `
           <div class="lr-single-footer">
             <button type="button" class="btn btn-secondary btn-sm lr-btn-prev" ${activeIdx === 0 ? 'disabled' : ''}>← Câu trước</button>
             <button type="button" class="btn btn-primary lr-btn-submit-all" ${isSubmitting ? 'disabled' : ''}>
-              ${isSubmitting ? '⏳ Đang chấm tổng kết...' : `📊 Hoàn thành & Tổng kết (${answeredCount}/${totalQ})`}
+              ${isSubmitting ? '⏳ Đang gửi & chấm điểm...' : `📊 Nộp bài & Xem điểm (${answeredCount}/${totalQ})`}
             </button>
-            <button type="button" class="btn btn-secondary btn-sm lr-btn-next" ${activeIdx >= totalQ - 1 ? 'disabled' : ''}>Câu sau →</button>
+            ${isLastQ
+              ? ''
+              : '<button type="button" class="btn btn-secondary btn-sm lr-btn-next">Câu sau →</button>'}
           </div>
         `;
         stageHtml = `${navPills}${q ? renderQuestionCard(q, activeIdx) : ''}${footerNav}`;
@@ -1912,31 +2297,37 @@
             items
           };
         } else {
-          res = await onSubmitReview(answersMap);
+          res = await onSubmitReview(answersMap, { clientSubmissionId: pendingSubmissionId });
+          if (!res || typeof res !== 'object') {
+            throw new Error('Không nhận được kết quả chấm điểm từ máy chủ.');
+          }
+          const nowIso = res.submitted_at || new Date().toISOString();
           currentProgress = {
             is_completed: true,
             is_passed: Boolean(res.is_passed) || Boolean(currentProgress && currentProgress.is_passed),
             best_score_percent: res.best_score_percent ?? res.score_percent ?? 0,
             last_score_percent: res.score_percent ?? 0,
             xp_awarded_total: res.xp_awarded_total ?? 0,
-            attempts_count: res.attempts_count ?? ((currentProgress ? currentProgress.attempts_count : 0) + 1)
+            attempts_count: res.attempts_count ?? ((currentProgress ? currentProgress.attempts_count : 0) + 1),
+            last_submitted_at: nowIso
           };
           if (Number(res.xp_awarded) > 0 && typeof onXpAwarded === 'function') {
             onXpAwarded(res);
           }
+          if (typeof onReviewSubmitted === 'function') {
+            try { onReviewSubmitted(res, currentProgress); } catch (_) {}
+          }
         }
         summaryResult = res;
+        summaryFilterMode = 'all';
         isSubmitting = false;
         render();
-        rootEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        openResultPopup(res);
       } catch (err) {
+        console.error('Lỗi nộp bài ôn cuối bài:', err);
         isSubmitting = false;
         render();
-        const al = rootEl.querySelector('#lr-player-alert');
-        if (al) {
-          al.className = 'alert alert-danger show';
-          al.textContent = formatRpcError(err, 'Không thể nộp bài ôn cuối bài.');
-        }
+        openSubmitErrorDialog(err);
       }
     }
 
@@ -2218,6 +2609,21 @@
           render();
         });
       });
+
+      // Re-open result popup
+      rootEl.querySelectorAll('.lr-btn-reopen-popup').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (summaryResult) openResultPopup(summaryResult);
+        });
+      });
+
+      // Filter summary breakdown (all / wrong)
+      rootEl.querySelectorAll('.lr-btn-sum-filter').forEach(btn => {
+        btn.addEventListener('click', () => {
+          summaryFilterMode = btn.dataset.filter === 'wrong' ? 'wrong' : 'all';
+          render();
+        });
+      });
     }
 
     render();
@@ -2225,6 +2631,12 @@
       retry: () => {
         resetAttemptState(true);
         render();
+      },
+      openLastResultPopup: () => {
+        if (summaryResult) openResultPopup(summaryResult);
+      },
+      destroy: () => {
+        closeActiveDialog();
       }
     };
   }

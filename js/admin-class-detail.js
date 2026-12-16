@@ -87,6 +87,9 @@ document.addEventListener('DOMContentLoaded', async function () {
   const assignDueDatePickerHost = document.getElementById('assign-due-date-picker-host');
   const assignModalAlert = document.getElementById('assign-modal-alert');
   const btnSubmitAssignment = document.getElementById('btn-submit-assignment');
+  if (modalCreateAssignment && window.Admin && typeof window.Admin.attachMultilineNoteFields === 'function') {
+    window.Admin.attachMultilineNoteFields(modalCreateAssignment, { maxLen: 2000 });
+  }
 
   // Mount bộ chọn ngày giờ 24h Việt Nam cho modal giao bài
   let assignDueDatePicker = null;
@@ -1090,8 +1093,8 @@ document.addEventListener('DOMContentLoaded', async function () {
             <td>${typeBadge}</td>
             <td>
               <div style="font-weight: 700; color: var(--text-main);">${escHtml(a.title)}</div>
-              <div style="font-size: 12px; color: var(--text-muted);">${escHtml(a.description || '')}</div>
-              ${a.speaking_prompt ? `<div style="font-size: 12px; color: var(--primary); margin-top: 2px;">💬 Đề: ${escHtml(a.speaking_prompt)}</div>` : ''}
+              <div style="font-size: 12px; color: var(--text-muted);" class="tn-prewrap">${escHtml(a.description || '')}</div>
+              ${a.speaking_prompt ? `<div style="font-size: 12px; color: var(--primary); margin-top: 2px;" class="tn-prewrap">💬 Đề: ${escHtml(a.speaking_prompt)}</div>` : ''}
               ${customMetaLine}
             </td>
             <td>${lessonText}</td>
@@ -1879,22 +1882,41 @@ document.addEventListener('DOMContentLoaded', async function () {
                       }
                     }
 
-                    // 4. Nhận xét của giáo viên (chữ & giọng nói)
+                    // 4. Nhận xét của giáo viên (chữ & danh sách nhiều giọng nói)
                     let feedbackHtml = '';
                     const hasTextComment = s && s.teacher_comment && s.teacher_comment.trim();
-                    const hasVoiceComment = s && s.teacher_audio_url && s.teacher_audio_url.trim();
+                    const voiceAudios = (s && Array.isArray(s.feedback_audios) && s.feedback_audios.length > 0)
+                      ? s.feedback_audios.filter(a => a && a.storage_path)
+                      : (s && s.teacher_audio_url && s.teacher_audio_url.trim()
+                        ? [{
+                            position: 1,
+                            storage_path: s.teacher_audio_url.trim(),
+                            mime_type: s.teacher_audio_mime || '',
+                            duration_seconds: s.teacher_audio_duration || 0,
+                            label: ''
+                          }]
+                        : []);
+                    const hasVoiceComment = voiceAudios.length > 0;
 
                     if (hasTextComment || hasVoiceComment) {
+                      const rawComment = hasTextComment ? String(s.teacher_comment) : '';
+                      const shortComment = (window.Admin && typeof window.Admin.toSingleLineExcerpt === 'function')
+                        ? window.Admin.toSingleLineExcerpt(rawComment, 80)
+                        : rawComment.replace(/\s+/g, ' ').trim();
+                      const voicePlayersHtml = voiceAudios.map((va, vIdx) => {
+                        const vTitle = va.label
+                          ? `🎙️ ${va.label}`
+                          : (voiceAudios.length > 1 ? `🎙️ Cô nhận xét ${vIdx + 1}` : '🎙️ Cô nhận xét');
+                        return `<div class="rec-player-slot" data-rp-key="class_sub:voice:${assignId}:${stId}:${vIdx}" data-url="${escHtml(va.storage_path)}" data-mime="${escHtml(va.mime_type || '')}" data-dur="${va.duration_seconds || 0}" data-title="${escHtml(vTitle)}"></div>`;
+                      }).join('');
                       feedbackHtml = `
-                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                        <div style="display: flex; flex-direction: column; gap: 6px;">
                           ${hasTextComment ? `
-                            <div style="font-size: 12px; color: var(--text-main); line-height: 1.4; word-break: break-word;" title="${s.teacher_comment.replace(/"/g, '&quot;')}">
-                              💬 "${s.teacher_comment.length > 60 ? s.teacher_comment.substring(0, 60) + '...' : s.teacher_comment}"
+                            <div style="font-size: 12px; color: var(--text-main); line-height: 1.4; overflow-wrap: anywhere;" title="${escHtml(rawComment)}">
+                              💬 "${escHtml(shortComment)}"
                             </div>
                           ` : ''}
-                          ${hasVoiceComment ? `
-                            <div class="rec-player-slot" data-rp-key="class_sub:voice:${assignId}:${stId}" data-url="${s.teacher_audio_url}" data-mime="${s.teacher_audio_mime || ''}" data-dur="${s.teacher_audio_duration || 0}" data-title="🎙️ Cô nhận xét"></div>
-                          ` : ''}
+                          ${voicePlayersHtml}
                         </div>
                       `;
                     } else {
@@ -2042,7 +2064,16 @@ document.addEventListener('DOMContentLoaded', async function () {
       ? assignDueDatePicker.getValidationState()
       : { valid: false, blocked: true, iso: '', errorText: 'Chưa khởi tạo bộ chọn ngày giờ.' };
     const rewardXp = document.getElementById('assign-xp').value;
-    const description = document.getElementById('assign-desc').value.trim();
+    const normFn = (window.Admin && typeof window.Admin.normalizeMultilineNote === 'function')
+      ? window.Admin.normalizeMultilineNote
+      : (v => ({ text: String(v || '').trim(), isOverLimit: false, length: 0, maxLen: 2000 }));
+    const normDesc = normFn(document.getElementById('assign-desc').value, 2000);
+    if (normDesc.isOverLimit) {
+      assignModalAlert.className = 'alert alert-danger show';
+      assignModalAlert.textContent = `Hướng dẫn làm bài vượt quá ${normDesc.maxLen} ký tự (${normDesc.length}/${normDesc.maxLen}).`;
+      return;
+    }
+    const description = normDesc.text;
 
     if (!dueState.valid || dueState.blocked) {
       assignModalAlert.className = 'alert alert-danger show';
@@ -2057,7 +2088,13 @@ document.addEventListener('DOMContentLoaded', async function () {
     let listeningAudioUrl = null;
 
     if (assignmentType === 'speaking') {
-      speakingPrompt = document.getElementById('assign-speaking-prompt').value.trim();
+      const normPrompt = normFn(document.getElementById('assign-speaking-prompt').value, 2000);
+      if (normPrompt.isOverLimit) {
+        assignModalAlert.className = 'alert alert-danger show';
+        assignModalAlert.textContent = `Đề bài luyện đọc vượt quá ${normPrompt.maxLen} ký tự (${normPrompt.length}/${normPrompt.maxLen}).`;
+        return;
+      }
+      speakingPrompt = normPrompt.text;
       speakingPinyin = document.getElementById('assign-speaking-pinyin').value.trim();
       speakingSampleAudioUrl = document.getElementById('assign-speaking-audio').value.trim();
       if (!speakingPrompt) {

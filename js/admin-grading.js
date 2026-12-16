@@ -88,8 +88,91 @@ document.addEventListener('DOMContentLoaded', async function () {
       </div>
     `;
 
-    // Bản đồ lưu nháp nhận xét giọng nói theo từng card
-    const cardVoiceDrafts = new Map();
+    // Bản đồ lưu danh sách nhiều file nhận xét giọng nói theo từng card
+    const MAX_VOICE_FEEDBACKS = 10;
+    const MAX_VOICE_BYTES = 5 * 1024 * 1024;
+    const MAX_VOICE_SECONDS = 120;
+    const ALLOWED_VOICE_EXTS = new Set(['mp3', 'm4a', 'mp4', 'wav', 'aac', 'ogg', 'webm']);
+    const cardVoiceListMap = new Map();
+    const cardOrigVoiceSigMap = new Map();
+    const activeRecordersMap = new Map();
+    const activeUploadAbortMap = new Map();
+    const cardSessionOrphansMap = new Map();
+    let localVoiceSeq = 0;
+
+    function nextLocalVoiceId() {
+      localVoiceSeq += 1;
+      return `lv-${Date.now().toString(36)}-${localVoiceSeq}`;
+    }
+
+    function pickSupportedRecorderMime() {
+      if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+        return '';
+      }
+      const candidates = [
+        'audio/mp4',
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus'
+      ];
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+        } catch (_) { /* ignore */ }
+      }
+      return '';
+    }
+
+    function isSafariRiskAudio(mime, name) {
+      const m = String(mime || '').toLowerCase();
+      const n = String(name || '').toLowerCase();
+      return m.includes('ogg') || m.includes('webm') || n.endsWith('.ogg') || n.endsWith('.webm');
+    }
+
+    function getFileExtension(name) {
+      const n = String(name || '').toLowerCase().trim();
+      const idx = n.lastIndexOf('.');
+      return idx >= 0 ? n.slice(idx + 1) : '';
+    }
+
+    function probeAudioDurationSec(blobOrFile) {
+      return new Promise((resolve) => {
+        if (!blobOrFile || typeof URL === 'undefined' || typeof Audio === 'undefined') {
+          resolve(0);
+          return;
+        }
+        let tempUrl = '';
+        let done = false;
+        const finish = (sec) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (tempUrl) {
+            try { URL.revokeObjectURL(tempUrl); } catch (_) { /* ignore */ }
+          }
+          resolve(Number.isFinite(sec) && sec > 0 ? Math.round(sec) : 0);
+        };
+        const timer = setTimeout(() => finish(0), 3000);
+        try {
+          tempUrl = URL.createObjectURL(blobOrFile);
+          const audio = new Audio();
+          audio.preload = 'metadata';
+          audio.onloadedmetadata = () => finish(audio.duration);
+          audio.onerror = () => finish(0);
+          audio.src = tempUrl;
+        } catch (_) {
+          finish(0);
+        }
+      });
+    }
+
+    function buildVoiceSignature(items) {
+      return JSON.stringify((items || []).map((it, idx) => ({
+        p: idx + 1,
+        path: it.storage_path || it.localId,
+        label: String(it.label || '').trim()
+      })));
+    }
 
     function formatDuration(sec) {
       const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -231,8 +314,8 @@ document.addEventListener('DOMContentLoaded', async function () {
                       <div class="rec-player-slot" data-rp-kind="take" data-rp-key="${takeTrackKey}" data-rec-id="${rec.id}" data-take-idx="${tIdx}" data-url="${take.storage_path}" data-mime="${take.mime_type || ''}" data-dur="${take.duration_seconds || 0}"></div>
                       ${take.id && !String(take.id).startsWith('legacy-') ? `
                         <div class="corr-take-note-wrap">
-                          <label class="corr-take-note-label" for="take-note-${escapeHtml(take.id)}">✏️ Ghi chú sửa lỗi cho Bản ghi ${take.position || tIdx + 1} (tùy chọn):</label>
-                          <input type="text" id="take-note-${escapeHtml(take.id)}" class="form-control input-take-note" data-rec-id="${escapeHtml(rec.id)}" data-take-id="${escapeHtml(take.id)}" data-orig-note="${escapeHtml(take.teacher_note || '')}" data-take-label="Bản ghi ${take.position || tIdx + 1}" value="${escapeHtml(take.teacher_note || '')}" placeholder="Ví dụ: Lỗi thanh 3 ở từ thứ hai, cần đọc rõ hơn..." />
+                          <label class="corr-take-note-label" for="take-note-${escapeHtml(take.id)}">✏️ Ghi chú sửa lỗi cho Bản ghi ${take.position || tIdx + 1} (tùy chọn — Enter để xuống dòng):</label>
+                          <textarea id="take-note-${escapeHtml(take.id)}" class="form-control tn-auto-textarea input-take-note" rows="3" data-max-len="2000" data-rec-id="${escapeHtml(rec.id)}" data-take-id="${escapeHtml(take.id)}" data-orig-note="${escapeHtml(take.teacher_note || '')}" data-take-label="Bản ghi ${take.position || tIdx + 1}" placeholder="Ví dụ:&#10;- Lỗi thanh 3 ở từ thứ hai&#10;- Cần đọc rõ âm bật hơi hơn...">${escapeHtml(take.teacher_note || '')}</textarea>
                         </div>
                       ` : ''}
                     </div>
@@ -263,55 +346,50 @@ document.addEventListener('DOMContentLoaded', async function () {
 
                 <div class="form-group" style="margin-bottom: 0;">
                   <label class="form-label" style="font-size: 12px; font-weight: 700;">
-                    Lời nhận xét bằng chữ <span style="font-weight: normal; color: var(--text-muted);">(tùy chọn nếu đã ghi âm)</span>
+                    Lời nhận xét bằng chữ <span style="font-weight: normal; color: var(--text-muted);">(Enter để xuống dòng · tùy chọn nếu đã ghi âm)</span>
                   </label>
-                  <input type="text" class="form-control input-comment" value="${escapeHtml(currentComment)}" placeholder="Ví dụ: Phát âm thanh 1 và 4 rất tốt, chú ý uốn lưỡi chữ 'zh'...">
+                  <textarea class="form-control tn-auto-textarea input-comment" rows="3" data-max-len="2000" placeholder="Ví dụ:&#10;- Phát âm thanh 1 và 4 rất tốt&#10;- Chú ý uốn lưỡi chữ 'zh' ở câu 2...">${escapeHtml(currentComment)}</textarea>
                 </div>
               </div>
 
-              <!-- Khung nhận xét bằng giọng nói của cô giáo -->
-              <div class="teacher-voice-box">
-                <div style="font-size: 12px; font-weight: 700; color: var(--text-main); margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
-                  🎙️ Nhận xét bằng giọng nói của cô giáo:
+              <!-- Khung nhận xét bằng giọng nói của cô giáo (hỗ trợ tối đa 10 bản ghi) -->
+              <div class="teacher-voice-box mvf-box" data-rec-id="${escapeHtml(rec.id)}">
+                <div class="mvf-header">
+                  <div class="mvf-title">
+                    🎙️ Nhận xét bằng giọng nói của cô giáo
+                    <span id="mvf-count-${escapeHtml(rec.id)}" class="mvf-count-badge">(${(rec.feedback_audios || []).length}/10)</span>
+                  </div>
+                  <div id="mvf-saved-badge-${escapeHtml(rec.id)}" class="mvf-saved-badge" style="${(rec.feedback_audios && rec.feedback_audios.length > 0) ? '' : 'display:none;'}">
+                    🟢 Nghe lại các lời nhận xét đã lưu
+                  </div>
                 </div>
 
-                <!-- Lời nhận xét giọng nói đã lưu trước đó nếu có -->
-                ${rec.teacher_audio_url ? `
-                  <div id="prev-voice-box-${rec.id}" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; background: rgba(59, 130, 246, 0.08); padding: 8px 10px; border-radius: 6px;">
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-                      <span style="font-size: 12px; color: var(--primary); font-weight: 600;">🟢 Đã có nhận xét giọng nói</span>
-                      <button type="button" class="btn btn-outline btn-sm btn-rerecord-teacher-voice" data-id="${rec.id}" style="color: var(--warning); border-color: var(--warning); font-size: 11px; padding: 2px 8px;">
-                        🔄 Ghi âm mới (Thay thế)
-                      </button>
-                    </div>
-                    <div class="rec-player-slot" data-rp-kind="prev-voice" data-rp-key="grading:prev-voice:${rec.id}" data-rec-id="${rec.id}" data-url="${rec.teacher_audio_url}" data-mime="${rec.teacher_audio_mime || ''}" data-dur="${rec.teacher_audio_duration || 0}"></div>
-                  </div>
-                ` : ''}
+                <div id="mvf-list-${escapeHtml(rec.id)}" class="mvf-list" aria-live="polite"></div>
 
-                <!-- Bộ điều khiển ghi âm nhận xét -->
-                <div id="teacher-recorder-controls-${rec.id}" style="${rec.teacher_audio_url ? 'display: none;' : 'display: block;'}">
-                  <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                    <button type="button" class="btn btn-outline btn-sm btn-start-teacher-voice" data-id="${rec.id}" style="font-size: 12px;">
-                      🎙️ Thu âm lời nhận xét
-                    </button>
-                    <button type="button" class="btn btn-danger btn-sm btn-stop-teacher-voice" data-id="${rec.id}" style="display: none; font-size: 12px;">
-                      ⏹️ Dừng thu âm
-                    </button>
-                    <span id="teacher-timer-${rec.id}" style="display: none; font-family: monospace; font-size: 14px; font-weight: 700; color: var(--danger);">
-                      00:00 / 02:00
-                    </span>
-                    <span id="teacher-voice-hint-${rec.id}" style="font-size: 12px; color: var(--text-muted); font-style: italic;">
-                      (Tối đa 2 phút, giúp học sinh nghe ngữ điệu và phát âm chuẩn)
-                    </span>
-                  </div>
+                <div id="mvf-recorder-status-${escapeHtml(rec.id)}" class="mvf-recorder-status" style="display: none;">
+                  <span id="mvf-recorder-label-${escapeHtml(rec.id)}" class="mvf-recorder-label">🔴 Đang thu âm lời nhận xét...</span>
+                  <span id="teacher-timer-${escapeHtml(rec.id)}" class="mvf-timer">00:00 / 02:00</span>
+                  <button type="button" class="btn btn-danger btn-sm btn-stop-teacher-voice mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                    ⏹️ Dừng thu âm
+                  </button>
+                </div>
 
-                  <!-- Trình phát nghe lại bản nhận xét vừa thu thử -->
-                  <div id="teacher-draft-preview-${rec.id}" style="display: none; margin-top: 8px; align-items: center; gap: 10px; flex-wrap: wrap;">
-                    <audio id="teacher-draft-audio-${rec.id}" controls style="height: 32px; flex: 1; max-width: 280px;"></audio>
-                    <button type="button" class="btn btn-outline btn-sm btn-discard-teacher-voice" data-id="${rec.id}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 3px 8px;">
-                      🗑️ Hủy bản thu này
-                    </button>
-                  </div>
+                <div id="mvf-upload-bar-${escapeHtml(rec.id)}" class="mvf-upload-bar" style="display: none;">
+                  <span id="mvf-upload-text-${escapeHtml(rec.id)}" class="mvf-upload-text">⏳ Đang tải tệp âm thanh lên...</span>
+                  <button type="button" class="btn btn-outline btn-sm btn-cancel-voice-upload mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                    ⏹️ Hủy tải lên
+                  </button>
+                </div>
+
+                <div class="mvf-toolbar">
+                  <button type="button" class="btn btn-outline btn-sm btn-start-teacher-voice mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                    ➕ Thu thêm lời nhận xét
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm btn-upload-teacher-voice mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                    📁 Tải file âm thanh lên
+                  </button>
+                  <input type="file" id="mvf-file-input-${escapeHtml(rec.id)}" class="mvf-file-input" data-id="${escapeHtml(rec.id)}" multiple accept=".mp3,.m4a,.mp4,.wav,.aac,.ogg,.webm,audio/*" style="display:none;">
+                  <span class="mvf-hint">Tối đa 10 bản · mỗi bản tối đa 2 phút &amp; 5MB (.mp3, .m4a, .wav, .aac, .ogg, .webm)</span>
                 </div>
               </div>
 
@@ -420,142 +498,515 @@ document.addEventListener('DOMContentLoaded', async function () {
         });
       });
 
-      // Gắn sự kiện Ghi âm mới (Thay thế nhận xét cũ)
-      document.querySelectorAll('.btn-rerecord-teacher-voice').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const recId = btn.dataset.id;
-          const ctrlBox = document.getElementById(`teacher-recorder-controls-${recId}`);
-          if (ctrlBox) ctrlBox.style.display = 'block';
-          btn.style.display = 'none';
-        });
+      // Khởi tạo danh sách nhiều bản ghi nhận xét giọng nói cho từng bài nộp
+      list.forEach(rec => {
+        const seeded = (Array.isArray(rec.feedback_audios) ? rec.feedback_audios : []).map(fa => ({
+          localId: nextLocalVoiceId(),
+          id: fa.id || null,
+          storage_path: fa.storage_path || '',
+          mime_type: fa.mime_type || 'audio/webm',
+          duration_seconds: Number(fa.duration_seconds || 0),
+          label: fa.label || '',
+          blob: null,
+          objectUrl: '',
+          source: 'saved',
+          status: 'saved',
+          progress: 100,
+          errorMsg: '',
+          isSafariRisk: isSafariRiskAudio(fa.mime_type, fa.storage_path)
+        }));
+        cardVoiceListMap.set(rec.id, seeded);
+        cardOrigVoiceSigMap.set(rec.id, buildVoiceSignature(seeded));
       });
 
-      // Gắn sự kiện Bắt đầu thu âm nhận xét của giáo viên
-      document.querySelectorAll('.btn-start-teacher-voice').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const recId = btn.dataset.id;
-          const stopBtn = document.querySelector(`.btn-stop-teacher-voice[data-id="${recId}"]`);
-          const timerEl = document.getElementById(`teacher-timer-${recId}`);
-          const previewBox = document.getElementById(`teacher-draft-preview-${recId}`);
-          const hintEl = document.getElementById(`teacher-voice-hint-${recId}`);
+      function stopActiveRecorder(recId) {
+        const ctx = activeRecordersMap.get(recId);
+        if (!ctx) return;
+        if (ctx.timer) {
+          clearInterval(ctx.timer);
+          ctx.timer = null;
+        }
+        try {
+          if (ctx.recorder && ctx.recorder.state === 'recording') {
+            ctx.recorder.stop();
+          }
+        } catch (_) { /* ignore */ }
+      }
 
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      async function startRecordingForCard(recId, targetLocalId = null) {
+        if (activeRecordersMap.has(recId)) {
+          showAlert('Bài này đang thu âm. Vui lòng bấm Dừng thu âm trước.', 'warning');
+          return;
+        }
+        const items = cardVoiceListMap.get(recId) || [];
+        if (!targetLocalId && items.length >= MAX_VOICE_FEEDBACKS) {
+          showAlert(`Mỗi bài chấm chỉ hỗ trợ tối đa ${MAX_VOICE_FEEDBACKS} lời nhận xét bằng giọng nói.`, 'warning');
+          return;
+        }
 
-            let mimeType = 'audio/webm;codecs=opus';
-            if (!MediaRecorder.isTypeSupported(mimeType)) {
-              mimeType = 'audio/webm';
-              if (!MediaRecorder.isTypeSupported(mimeType)) {
-                mimeType = 'audio/mp4';
-                if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = '';
-              }
+        const statusRow = document.getElementById(`mvf-recorder-status-${recId}`);
+        const labelEl = document.getElementById(`mvf-recorder-label-${recId}`);
+        const timerEl = document.getElementById(`teacher-timer-${recId}`);
+        const startBtn = document.querySelector(`.btn-start-teacher-voice[data-id="${recId}"]`);
+        const uploadBtn = document.querySelector(`.btn-upload-teacher-voice[data-id="${recId}"]`);
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const mimeType = pickSupportedRecorderMime();
+          const mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+          const chunks = [];
+          let elapsedSec = 0;
+
+          mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) chunks.push(e.data);
+          };
+
+          mediaRecorder.onstop = () => {
+            try { stream.getTracks().forEach(t => t.stop()); } catch (_) { /* ignore */ }
+            const ctx = activeRecordersMap.get(recId);
+            if (ctx && ctx.timer) clearInterval(ctx.timer);
+            activeRecordersMap.delete(recId);
+
+            if (statusRow) statusRow.style.display = 'none';
+            if (timerEl) timerEl.textContent = '00:00 / 02:00';
+
+            const finalMime = mediaRecorder.mimeType || mimeType || 'audio/webm';
+            const blob = new Blob(chunks, { type: finalMime });
+
+            if (!blob || blob.size <= 0) {
+              showAlert('Bản thu âm bị trống (0 byte). Vui lòng kiểm tra micro và thử thu lại.', 'danger');
+              renderVoiceListForCard(recId);
+              return;
+            }
+            if (blob.size > MAX_VOICE_BYTES) {
+              showAlert('Dung lượng bản thu vượt quá 5MB. Vui lòng thu âm ngắn hơn (tối đa 2 phút).', 'danger');
+              renderVoiceListForCard(recId);
+              return;
             }
 
-            const mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-            const chunks = [];
-            let elapsedSec = 0;
+            const objectUrl = URL.createObjectURL(blob);
+            const curItems = cardVoiceListMap.get(recId) || [];
+            const durSec = Math.max(1, Math.min(MAX_VOICE_SECONDS, elapsedSec));
 
-            mediaRecorder.ondataavailable = (e) => {
-              if (e.data && e.data.size > 0) chunks.push(e.data);
-            };
-
-            mediaRecorder.onstop = () => {
-              stream.getTracks().forEach(t => t.stop());
-              const blob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' });
-
-              if (blob.size > 5 * 1024 * 1024) {
-                alert('Dung lượng nhận xét vượt quá 5MB. Vui lòng ghi âm ngắn hơn.');
-                btn.style.display = 'inline-flex';
-                stopBtn.style.display = 'none';
-                timerEl.style.display = 'none';
-                return;
+            if (targetLocalId) {
+              const target = curItems.find(it => it.localId === targetLocalId);
+              if (target) {
+                if (target.objectUrl) {
+                  try { URL.revokeObjectURL(target.objectUrl); } catch (_) { /* ignore */ }
+                }
+                target.storage_path = '';
+                target.blob = blob;
+                target.objectUrl = objectUrl;
+                target.mime_type = finalMime;
+                target.duration_seconds = durSec;
+                target.source = 'recorded';
+                target.status = 'draft';
+                target.progress = 0;
+                target.errorMsg = '';
+                target.isSafariRisk = isSafariRiskAudio(finalMime, '');
               }
-
-              const objectUrl = URL.createObjectURL(blob);
-              cardVoiceDrafts.set(recId, {
+            } else {
+              curItems.push({
+                localId: nextLocalVoiceId(),
+                id: null,
+                storage_path: '',
+                mime_type: finalMime,
+                duration_seconds: durSec,
+                label: '',
                 blob,
-                mimeType: mediaRecorder.mimeType || 'audio/webm',
-                durationSeconds: Math.max(elapsedSec, 1),
-                objectUrl
+                objectUrl,
+                source: 'recorded',
+                status: 'draft',
+                progress: 0,
+                errorMsg: '',
+                isSafariRisk: isSafariRiskAudio(finalMime, '')
               });
+            }
 
-              btn.style.display = 'inline-flex';
-              btn.textContent = '🔄 Thu âm lại nhận xét';
-              stopBtn.style.display = 'none';
-              timerEl.style.display = 'none';
-              if (hintEl) hintEl.style.display = 'none';
+            cardVoiceListMap.set(recId, curItems);
+            renderVoiceListForCard(recId);
+            updateRecordingPreview(recId);
+          };
 
-              if (previewBox) {
-                previewBox.style.display = 'flex';
-                const audioEl = document.getElementById(`teacher-draft-audio-${recId}`);
-                if (audioEl) audioEl.src = objectUrl;
-              }
-              updateRecordingPreview(recId);
-            };
+          const targetIdx = targetLocalId ? items.findIndex(it => it.localId === targetLocalId) : -1;
+          if (labelEl) {
+            labelEl.textContent = targetIdx >= 0
+              ? `🔴 Đang thu lại lời nhận xét #${targetIdx + 1}...`
+              : `🔴 Đang thu lời nhận xét #${items.length + 1}...`;
+          }
+          if (statusRow) statusRow.style.display = 'flex';
+          if (timerEl) timerEl.textContent = '00:00 / 02:00';
+          if (startBtn) startBtn.disabled = true;
+          if (uploadBtn) uploadBtn.disabled = true;
 
-            mediaRecorder.start(250);
-            btn.style.display = 'none';
-            stopBtn.style.display = 'inline-flex';
-            timerEl.style.display = 'inline';
-            if (previewBox) previewBox.style.display = 'none';
+          mediaRecorder.start(250);
+          const timerInterval = setInterval(() => {
+            elapsedSec += 1;
+            if (timerEl) timerEl.textContent = `${formatDuration(elapsedSec)} / 02:00`;
+            if (elapsedSec >= MAX_VOICE_SECONDS) {
+              clearInterval(timerInterval);
+              if (mediaRecorder.state === 'recording') mediaRecorder.stop();
+            }
+          }, 1000);
 
-            // Timer đếm lên (Tối đa 120s = 2 phút)
-            const timerInterval = setInterval(() => {
-              elapsedSec++;
-              const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
-              const ss = String(elapsedSec % 60).padStart(2, '0');
-              timerEl.textContent = `${mm}:${ss} / 02:00`;
+          activeRecordersMap.set(recId, {
+            recorder: mediaRecorder,
+            stream,
+            timer: timerInterval,
+            targetLocalId
+          });
+        } catch (micErr) {
+          console.error('Lỗi truy cập Microphone giáo viên:', micErr);
+          showAlert('Không thể truy cập Microphone: ' + (micErr.message || micErr), 'danger');
+          renderVoiceListForCard(recId);
+        }
+      }
 
-              if (elapsedSec >= 120) {
-                clearInterval(timerInterval);
-                if (mediaRecorder.state === 'recording') mediaRecorder.stop();
-              }
-            }, 1000);
+      async function handleUploadFilesSelected(recId, fileList) {
+        const files = Array.from(fileList || []);
+        if (files.length === 0) return;
 
-            // Lưu context dừng
-            btn._activeTimer = timerInterval;
-            btn._activeRecorder = mediaRecorder;
+        const items = cardVoiceListMap.get(recId) || [];
+        const errors = [];
+        let addedCount = 0;
 
-          } catch (micErr) {
-            console.error('Lỗi truy cập Microphone giáo viên:', micErr);
-            alert('Không thể truy cập Microphone: ' + (micErr.message || micErr));
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          if (items.length >= MAX_VOICE_FEEDBACKS) {
+            errors.push(`Đã đạt giới hạn tối đa ${MAX_VOICE_FEEDBACKS} lời nhận xét cho mỗi bài.`);
+            break;
+          }
+          const ext = getFileExtension(f.name);
+          const mime = String(f.type || '').toLowerCase();
+          if (!ALLOWED_VOICE_EXTS.has(ext) && !mime.startsWith('audio/')) {
+            errors.push(`"${f.name}": định dạng không được hỗ trợ (chỉ nhận .mp3, .m4a, .wav, .aac, .ogg, .webm).`);
+            continue;
+          }
+          if (!f.size || f.size <= 0) {
+            errors.push(`"${f.name}": tệp trống (0 byte).`);
+            continue;
+          }
+          if (f.size > MAX_VOICE_BYTES) {
+            errors.push(`"${f.name}": dung lượng vượt quá 5MB.`);
+            continue;
+          }
+
+          const probedSec = await probeAudioDurationSec(f);
+          if (probedSec > MAX_VOICE_SECONDS) {
+            errors.push(`"${f.name}": thời lượng ${formatDuration(probedSec)} vượt quá giới hạn 2 phút.`);
+            continue;
+          }
+
+          const objectUrl = URL.createObjectURL(f);
+          const defaultLabel = String(f.name || '').replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 120);
+          items.push({
+            localId: nextLocalVoiceId(),
+            id: null,
+            storage_path: '',
+            mime_type: mime || (ext === 'mp3' ? 'audio/mpeg' : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'm4a' || ext === 'mp4' ? 'audio/mp4' : 'audio/webm'),
+            duration_seconds: probedSec,
+            label: defaultLabel,
+            blob: f,
+            objectUrl,
+            source: 'uploaded',
+            status: 'draft',
+            progress: 0,
+            errorMsg: '',
+            isSafariRisk: isSafariRiskAudio(mime, f.name)
+          });
+          addedCount += 1;
+        }
+
+        cardVoiceListMap.set(recId, items);
+        renderVoiceListForCard(recId);
+        updateRecordingPreview(recId);
+
+        if (errors.length > 0) {
+          showAlert(`Một số tệp không thể thêm: ${errors.join(' · ')}`, addedCount > 0 ? 'warning' : 'danger');
+        }
+      }
+
+      function renderVoiceListForCard(recId) {
+        const container = document.getElementById(`mvf-list-${recId}`);
+        const countEl = document.getElementById(`mvf-count-${recId}`);
+        const savedBadgeEl = document.getElementById(`mvf-saved-badge-${recId}`);
+        const startBtn = document.querySelector(`.btn-start-teacher-voice[data-id="${recId}"]`);
+        const uploadBtn = document.querySelector(`.btn-upload-teacher-voice[data-id="${recId}"]`);
+        if (!container) return;
+
+        const items = cardVoiceListMap.get(recId) || [];
+        const isRecording = activeRecordersMap.has(recId);
+        const isUploading = activeUploadAbortMap.has(recId);
+
+        if (countEl) countEl.textContent = `(${items.length}/${MAX_VOICE_FEEDBACKS})`;
+        if (savedBadgeEl) {
+          const savedCount = items.filter(it => it.source === 'saved' && it.storage_path).length;
+          savedBadgeEl.style.display = savedCount > 0 ? '' : 'none';
+          savedBadgeEl.textContent = savedCount > 1
+            ? `🟢 Đã lưu ${savedCount} lời nhận xét trên máy chủ`
+            : '🟢 Đã lưu lời nhận xét trên máy chủ';
+        }
+        if (startBtn) {
+          startBtn.disabled = isRecording || isUploading || items.length >= MAX_VOICE_FEEDBACKS;
+          startBtn.textContent = items.length > 0 ? '➕ Thu thêm lời nhận xét' : '🎙️ Thu âm lời nhận xét';
+        }
+        if (uploadBtn) {
+          uploadBtn.disabled = isRecording || isUploading || items.length >= MAX_VOICE_FEEDBACKS;
+        }
+
+        // Dọn dẹp player cũ của riêng danh sách nhận xét thuộc card này trước khi vẽ lại
+        container.querySelectorAll('.rec-player-slot[data-rp-key]').forEach(slot => {
+          const k = slot.dataset.rpKey;
+          if (k && playerInstances.has(k)) {
+            playerInstances.get(k).destroy();
+            playerInstances.delete(k);
           }
         });
+        container.textContent = '';
+
+        if (items.length === 0) {
+          const emptyEl = document.createElement('div');
+          emptyEl.className = 'mvf-empty';
+          emptyEl.textContent = 'Chưa có lời nhận xét bằng giọng nói. Bấm "Thu âm lời nhận xét" hoặc "Tải file âm thanh lên" để thêm.';
+          container.appendChild(emptyEl);
+          return;
+        }
+
+        items.forEach((item, idx) => {
+          const row = document.createElement('div');
+          row.className = 'mvf-item' + (item.status === 'error' ? ' is-error' : item.source !== 'saved' ? ' is-draft' : '');
+          row.dataset.localId = item.localId;
+
+          // Dòng tiêu đề + số thứ tự + nhãn trạng thái
+          const topRow = document.createElement('div');
+          topRow.className = 'mvf-item-top';
+
+          const numBadge = document.createElement('span');
+          numBadge.className = 'mvf-num-badge';
+          numBadge.textContent = `#${idx + 1}`;
+          topRow.appendChild(numBadge);
+
+          const labelInput = document.createElement('input');
+          labelInput.type = 'text';
+          labelInput.className = 'form-control mvf-label-input';
+          labelInput.maxLength = 120;
+          labelInput.value = item.label || '';
+          labelInput.placeholder = 'Tiêu đề ngắn (VD: Lỗi thanh điệu, Mẫu đọc lại)...';
+          labelInput.setAttribute('aria-label', `Tiêu đề lời nhận xét số ${idx + 1}`);
+          labelInput.disabled = isUploading;
+          labelInput.addEventListener('input', () => {
+            item.label = labelInput.value;
+            updateRecordingPreview(recId);
+          });
+          topRow.appendChild(labelInput);
+
+          const statusPill = document.createElement('span');
+          statusPill.className = 'mvf-status-pill';
+          if (item.status === 'uploading') {
+            statusPill.classList.add('is-uploading');
+            statusPill.textContent = `Đang tải ${item.progress || 0}%`;
+          } else if (item.status === 'error') {
+            statusPill.classList.add('is-error');
+            statusPill.textContent = 'Lỗi tải lên';
+          } else if (item.source === 'saved') {
+            statusPill.classList.add('is-saved');
+            statusPill.textContent = 'Đã lưu';
+          } else if (item.storage_path) {
+            statusPill.classList.add('is-uploaded');
+            statusPill.textContent = 'Đã tải lên · chờ lưu';
+          } else {
+            statusPill.classList.add('is-draft');
+            statusPill.textContent = item.source === 'uploaded' ? 'Tệp mới · chưa lưu' : 'Bản thu mới · chưa lưu';
+          }
+          topRow.appendChild(statusPill);
+          row.appendChild(topRow);
+
+          if (item.isSafariRisk) {
+            const safariWarn = document.createElement('div');
+            safariWarn.className = 'mvf-safari-warn';
+            safariWarn.textContent = '⚠️ Định dạng OGG/WebM có thể không phát được trên Safari iPhone. Nên ưu tiên MP3 hoặc M4A nếu tải tệp lên.';
+            row.appendChild(safariWarn);
+          }
+
+          // Trình phát xem trước (đã lưu từ DB dùng RecordingPlayer, bản nháp cục bộ dùng <audio>)
+          const playerWrap = document.createElement('div');
+          playerWrap.className = 'mvf-player-wrap';
+          if (item.storage_path && !item.blob && window.RecordingPlayer) {
+            const slot = document.createElement('div');
+            const trackKey = `grading:voice:${recId}:${item.localId}`;
+            slot.className = 'rec-player-slot';
+            slot.dataset.rpKind = 'teacher-voice';
+            slot.dataset.rpKey = trackKey;
+            slot.dataset.recId = recId;
+            playerWrap.appendChild(slot);
+            const ctrl = window.RecordingPlayer.createRecordingPlayer(slot, {
+              trackKey,
+              scope: 'admin-grading',
+              rawPath: item.storage_path,
+              mimeType: item.mime_type || '',
+              initialDuration: item.duration_seconds || 0,
+              title: item.label || `Lời nhận xét ${idx + 1}`,
+              resolveUrl: resolveStrictUrl
+            });
+            if (ctrl) playerInstances.set(trackKey, ctrl);
+          } else if (item.objectUrl) {
+            const audioEl = document.createElement('audio');
+            audioEl.controls = true;
+            audioEl.preload = 'metadata';
+            audioEl.className = 'mvf-draft-audio';
+            audioEl.src = item.objectUrl;
+            playerWrap.appendChild(audioEl);
+          }
+          row.appendChild(playerWrap);
+
+          // Thanh tiến trình khi đang tải lên
+          if (item.status === 'uploading') {
+            const progWrap = document.createElement('div');
+            progWrap.className = 'mvf-progress';
+            const progBar = document.createElement('div');
+            progBar.className = 'mvf-progress-bar';
+            progBar.style.width = `${Math.max(8, Math.min(100, item.progress || 15))}%`;
+            progWrap.appendChild(progBar);
+            row.appendChild(progWrap);
+          }
+
+          // Báo lỗi tải lên kèm nút Thử lại file này
+          if (item.status === 'error' && item.errorMsg) {
+            const errBox = document.createElement('div');
+            errBox.className = 'mvf-item-error';
+            const errTxt = document.createElement('span');
+            errTxt.textContent = item.errorMsg;
+            errBox.appendChild(errTxt);
+
+            const retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'btn btn-outline btn-sm mvf-retry-btn';
+            retryBtn.textContent = '🔄 Thử lại';
+            retryBtn.addEventListener('click', () => {
+              const form = document.querySelector(`.form-grade-recording[data-id="${recId}"]`);
+              if (form) form.requestSubmit();
+            });
+            errBox.appendChild(retryBtn);
+            row.appendChild(errBox);
+          }
+
+          // Hàng nút thao tác: Lên, Xuống, Thu lại, Xóa
+          const actionsRow = document.createElement('div');
+          actionsRow.className = 'mvf-item-actions';
+
+          const btnUp = document.createElement('button');
+          btnUp.type = 'button';
+          btnUp.className = 'btn btn-outline btn-sm mvf-ctrl-btn';
+          btnUp.textContent = '▲ Lên';
+          btnUp.disabled = idx === 0 || isRecording || isUploading;
+          btnUp.setAttribute('aria-label', `Di chuyển lời nhận xét ${idx + 1} lên trên`);
+          btnUp.addEventListener('click', () => {
+            if (idx <= 0) return;
+            const tmp = items[idx - 1];
+            items[idx - 1] = items[idx];
+            items[idx] = tmp;
+            renderVoiceListForCard(recId);
+            updateRecordingPreview(recId);
+          });
+
+          const btnDown = document.createElement('button');
+          btnDown.type = 'button';
+          btnDown.className = 'btn btn-outline btn-sm mvf-ctrl-btn';
+          btnDown.textContent = '▼ Xuống';
+          btnDown.disabled = idx >= items.length - 1 || isRecording || isUploading;
+          btnDown.setAttribute('aria-label', `Di chuyển lời nhận xét ${idx + 1} xuống dưới`);
+          btnDown.addEventListener('click', () => {
+            if (idx >= items.length - 1) return;
+            const tmp = items[idx + 1];
+            items[idx + 1] = items[idx];
+            items[idx] = tmp;
+            renderVoiceListForCard(recId);
+            updateRecordingPreview(recId);
+          });
+
+          const btnRerecord = document.createElement('button');
+          btnRerecord.type = 'button';
+          btnRerecord.className = 'btn btn-outline btn-sm mvf-ctrl-btn';
+          btnRerecord.textContent = '🔄 Thu lại';
+          btnRerecord.disabled = isRecording || isUploading;
+          btnRerecord.addEventListener('click', () => startRecordingForCard(recId, item.localId));
+
+          const btnDel = document.createElement('button');
+          btnDel.type = 'button';
+          btnDel.className = 'btn btn-outline btn-sm mvf-ctrl-btn mvf-ctrl-danger';
+          btnDel.textContent = '🗑️ Xóa';
+          btnDel.disabled = isRecording || isUploading;
+          btnDel.addEventListener('click', async () => {
+            if (item.source === 'saved' && !confirm(`Xóa lời nhận xét #${idx + 1}? Tệp cũ sẽ được gỡ khỏi Storage sau khi bấm Lưu kết quả.`)) {
+              return;
+            }
+            // Nếu tệp mới đã lỡ tải lên Storage trong phiên lỗi trước đó, dọn ngay bằng Storage API
+            if (item.source !== 'saved' && item.storage_path) {
+              try {
+                if (window.Admin && typeof window.Admin.deleteTeacherVoiceFeedbackFiles === 'function') {
+                  await window.Admin.deleteTeacherVoiceFeedbackFiles([item.storage_path]);
+                }
+              } catch (_) { /* ignore */ }
+            }
+            if (item.objectUrl) {
+              try { URL.revokeObjectURL(item.objectUrl); } catch (_) { /* ignore */ }
+            }
+            const nextItems = items.filter(it => it.localId !== item.localId);
+            cardVoiceListMap.set(recId, nextItems);
+            renderVoiceListForCard(recId);
+            updateRecordingPreview(recId);
+          });
+
+          actionsRow.appendChild(btnUp);
+          actionsRow.appendChild(btnDown);
+          actionsRow.appendChild(btnRerecord);
+          actionsRow.appendChild(btnDel);
+          row.appendChild(actionsRow);
+
+          container.appendChild(row);
+        });
+      }
+
+      // Gắn sự kiện nút Thu thêm, Dừng thu, Tải file lên và Hủy tải lên
+      document.querySelectorAll('.btn-start-teacher-voice').forEach(btn => {
+        btn.addEventListener('click', () => startRecordingForCard(btn.dataset.id, null));
       });
 
-      // Gắn sự kiện Dừng thu âm nhận xét của giáo viên
       document.querySelectorAll('.btn-stop-teacher-voice').forEach(btn => {
+        btn.addEventListener('click', () => stopActiveRecorder(btn.dataset.id));
+      });
+
+      document.querySelectorAll('.btn-upload-teacher-voice').forEach(btn => {
         btn.addEventListener('click', () => {
           const recId = btn.dataset.id;
-          const startBtn = document.querySelector(`.btn-start-teacher-voice[data-id="${recId}"]`);
-          if (startBtn && startBtn._activeTimer) {
-            clearInterval(startBtn._activeTimer);
-            startBtn._activeTimer = null;
-          }
-          if (startBtn && startBtn._activeRecorder && startBtn._activeRecorder.state === 'recording') {
-            startBtn._activeRecorder.stop();
+          const fileInput = document.getElementById(`mvf-file-input-${recId}`);
+          if (fileInput) {
+            fileInput.value = '';
+            fileInput.click();
           }
         });
       });
 
-      // Gắn sự kiện Hủy bản thu thử nhận xét
-      document.querySelectorAll('.btn-discard-teacher-voice').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const recId = btn.dataset.id;
-          if (cardVoiceDrafts.has(recId)) {
-            const draft = cardVoiceDrafts.get(recId);
-            if (draft && draft.objectUrl) URL.revokeObjectURL(draft.objectUrl);
-            cardVoiceDrafts.delete(recId);
+      document.querySelectorAll('.mvf-file-input').forEach(inp => {
+        inp.addEventListener('change', async () => {
+          const recId = inp.dataset.id;
+          if (inp.files && inp.files.length > 0) {
+            await handleUploadFilesSelected(recId, inp.files);
           }
-          const previewBox = document.getElementById(`teacher-draft-preview-${recId}`);
-          if (previewBox) previewBox.style.display = 'none';
-          const startBtn = document.querySelector(`.btn-start-teacher-voice[data-id="${recId}"]`);
-          if (startBtn) startBtn.textContent = '🎙️ Thu âm lời nhận xét';
-          const hintEl = document.getElementById(`teacher-voice-hint-${recId}`);
-          if (hintEl) hintEl.style.display = 'inline';
-          updateRecordingPreview(recId);
+          inp.value = '';
         });
       });
+
+      document.querySelectorAll('.btn-cancel-voice-upload').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const recId = btn.dataset.id;
+          const ctrl = activeUploadAbortMap.get(recId);
+          if (ctrl) ctrl.abort();
+        });
+      });
+
+      // Vẽ danh sách lời nhận xét ban đầu cho từng card
+      list.forEach(rec => renderVoiceListForCard(rec.id));
 
       function updateRecordingPreview(recId) {
         const previewEl = document.getElementById(`rec-corr-preview-${recId}`);
@@ -572,7 +1023,10 @@ document.addEventListener('DOMContentLoaded', async function () {
 
         const curScoreStr = scoreInput ? String(scoreInput.value).trim() : '';
         const curComment = normTeacherNote(commentInput ? commentInput.value : '');
-        const hasNewVoice = cardVoiceDrafts.has(recId);
+        const curVoices = cardVoiceListMap.get(recId) || [];
+        const origVoiceSig = cardOrigVoiceSigMap.get(recId) || '[]';
+        const curVoiceSig = buildVoiceSignature(curVoices);
+        const voiceChanged = curVoiceSig !== origVoiceSig;
 
         const changedParts = [];
         document.querySelectorAll(`.input-take-note[data-rec-id="${recId}"]`).forEach(inp => {
@@ -590,7 +1044,11 @@ document.addEventListener('DOMContentLoaded', async function () {
 
         if (scoreChanged) changedParts.push('Điểm tổng');
         if (commentChanged) changedParts.push('Nhận xét chung');
-        if (hasNewVoice) changedParts.push('Nhận xét giọng nói');
+        if (voiceChanged) {
+          changedParts.push(curVoices.length > 0
+            ? `Nhận xét giọng nói (${curVoices.length} bản)`
+            : 'Xóa nhận xét giọng nói');
+        }
 
         previewEl.textContent = '';
         if (!sendNotif) {
@@ -613,6 +1071,10 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
       }
 
+      if (window.Admin && typeof window.Admin.attachMultilineNoteFields === 'function') {
+        window.Admin.attachMultilineNoteFields(gradingListContainer, { maxLen: 2000 });
+      }
+
       document.querySelectorAll('.form-grade-recording').forEach(form => {
         const recId = form.dataset.id;
         const scoreInput = form.querySelector('.input-score');
@@ -628,6 +1090,10 @@ document.addEventListener('DOMContentLoaded', async function () {
       });
 
       // Gắn sự kiện gửi Chấm điểm & Nhận xét
+      if (window.Admin && typeof window.Admin.attachMultilineNoteFields === 'function') {
+        window.Admin.attachMultilineNoteFields(gradingListContainer, { maxLen: 2000 });
+      }
+
       document.querySelectorAll('.form-grade-recording').forEach(form => {
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
@@ -638,84 +1104,233 @@ document.addEventListener('DOMContentLoaded', async function () {
           const submitBtn = form.querySelector('.btn-submit-grade');
 
           const score = parseInt(scoreInput.value, 10);
-          const comment = commentInput.value.trim();
+          const normFn = (window.Admin && typeof window.Admin.normalizeMultilineNote === 'function')
+            ? window.Admin.normalizeMultilineNote
+            : (v => ({ text: String(v || '').trim(), length: String(v || '').trim().length, maxLen: 2000, isOverLimit: String(v || '').trim().length > 2000 }));
+
+          const normComment = normFn(commentInput ? commentInput.value : '', 2000);
+          if (normComment.isOverLimit) {
+            showAlert(`Lời nhận xét chung vượt quá ${normComment.maxLen} ký tự (${normComment.length}/${normComment.maxLen}). Vui lòng rút gọn trước khi lưu.`, 'danger');
+            if (commentInput) commentInput.focus();
+            return;
+          }
+          const comment = normComment.text;
           const sendNotification = sendNotifInput ? sendNotifInput.checked : true;
           const takeNotes = [];
+          let overTakeErr = '';
           document.querySelectorAll(`.input-take-note[data-rec-id="${recId}"]`).forEach(inp => {
-            if (inp.dataset.takeId) {
-              takeNotes.push({
-                id: inp.dataset.takeId,
-                teacher_note: inp.value.trim()
-              });
+            if (overTakeErr || !inp.dataset.takeId) return;
+            const normTake = normFn(inp.value, 2000);
+            if (normTake.isOverLimit) {
+              overTakeErr = `Ghi chú ${inp.dataset.takeLabel || 'bản ghi'} vượt quá ${normTake.maxLen} ký tự (${normTake.length}/${normTake.maxLen}).`;
+              inp.focus();
+              return;
             }
+            takeNotes.push({
+              id: inp.dataset.takeId,
+              recording_id: inp.dataset.takeId,
+              teacher_note: normTake.text
+            });
           });
+          if (overTakeErr) {
+            showAlert(overTakeErr, 'danger');
+            return;
+          }
+
+          if (activeRecordersMap.has(recId)) {
+            showAlert('Đang thu âm lời nhận xét. Vui lòng bấm "Dừng thu âm" trước khi lưu bài chấm.', 'warning');
+            return;
+          }
+
+          const voiceItems = cardVoiceListMap.get(recId) || [];
+          for (let vi = 0; vi < voiceItems.length; vi++) {
+            const lbl = String(voiceItems[vi].label || '').trim();
+            if (lbl.length > 120) {
+              showAlert(`Tiêu đề lời nhận xét #${vi + 1} vượt quá 120 ký tự.`, 'danger');
+              return;
+            }
+          }
+
           const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '💾 Lưu điểm';
+          const uploadBarEl = document.getElementById(`mvf-upload-bar-${recId}`);
+          const uploadTextEl = document.getElementById(`mvf-upload-text-${recId}`);
+          const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : { signal: { aborted: false }, abort() { this.signal.aborted = true; } };
+          const newlyUploadedItems = [];
+          let uploadPhaseFailed = false;
+          let wasCancelled = false;
 
           try {
             submitBtn.disabled = true;
             submitBtn.textContent = '⏳ Đang lưu...';
 
-            let teacherAudioUrl = null;
-            let teacherAudioMime = 'audio/webm';
-            let teacherAudioDuration = 0;
-
-            // 1. Nếu có bản thu âm nhận xét mới, tải lên Storage trước
-            if (cardVoiceDrafts.has(recId)) {
-              submitBtn.textContent = '⏳ Đang tải file nhận xét...';
-              const draft = cardVoiceDrafts.get(recId);
+            // 1. Tải tuần tự mọi tệp âm thanh mới lên Storage trước (nguyên tắc nguyên tử: lỗi bất kỳ tệp nào thì dừng, KHÔNG lưu điểm)
+            const pendingUploads = voiceItems.filter(it => !it.storage_path && it.blob);
+            if (pendingUploads.length > 0) {
+              activeUploadAbortMap.set(recId, abortCtrl);
+              if (uploadBarEl) uploadBarEl.style.display = 'flex';
               const teacherId = authData.user ? authData.user.id : 'teacher';
 
-              const uploadRes = await window.Admin.uploadTeacherVoiceFeedback(
-                draft.blob,
-                teacherId,
-                recId
-              );
-              teacherAudioUrl = uploadRes.path;
-              teacherAudioMime = uploadRes.mime_type;
-              teacherAudioDuration = draft.durationSeconds;
+              for (let uIdx = 0; uIdx < pendingUploads.length; uIdx++) {
+                const item = pendingUploads[uIdx];
+                if (abortCtrl.signal.aborted) {
+                  wasCancelled = true;
+                  uploadPhaseFailed = true;
+                  break;
+                }
+                const humanPos = voiceItems.indexOf(item) + 1;
+                item.status = 'uploading';
+                item.progress = 15;
+                item.errorMsg = '';
+                if (uploadTextEl) {
+                  uploadTextEl.textContent = `⏳ Đang tải tệp ${uIdx + 1}/${pendingUploads.length} (mục #${humanPos})...`;
+                }
+                submitBtn.textContent = `⏳ Tải âm thanh ${uIdx + 1}/${pendingUploads.length}...`;
+                renderVoiceListForCard(recId);
+
+                try {
+                  const uploadRes = await window.Admin.uploadTeacherVoiceFeedback(
+                    item.blob,
+                    teacherId,
+                    recId,
+                    {
+                      signal: abortCtrl.signal,
+                      onProgress: (pct) => {
+                        item.progress = pct;
+                      }
+                    }
+                  );
+                  item.storage_path = uploadRes.path;
+                  item.mime_type = uploadRes.mime_type;
+                  item.status = 'uploaded';
+                  item.progress = 100;
+                  item.errorMsg = '';
+                  newlyUploadedItems.push(item);
+                  const orphans = cardSessionOrphansMap.get(recId) || [];
+                  orphans.push(uploadRes.path);
+                  cardSessionOrphansMap.set(recId, orphans);
+                } catch (upErr) {
+                  uploadPhaseFailed = true;
+                  if (upErr && upErr.name === 'AbortError') {
+                    wasCancelled = true;
+                    item.status = 'draft';
+                    item.progress = 0;
+                    item.errorMsg = '';
+                  } else {
+                    item.status = 'error';
+                    item.progress = 0;
+                    item.errorMsg = 'Không tải được tệp lên: ' + (upErr && upErr.message ? upErr.message : String(upErr));
+                  }
+                  break;
+                }
+              }
+
+              activeUploadAbortMap.delete(recId);
+              if (uploadBarEl) uploadBarEl.style.display = 'none';
+
+              if (uploadPhaseFailed) {
+                if (wasCancelled && newlyUploadedItems.length > 0) {
+                  const toClean = newlyUploadedItems.map(it => it.storage_path).filter(Boolean);
+                  try {
+                    await window.Admin.deleteTeacherVoiceFeedbackFiles(toClean);
+                  } catch (_) { /* ignore */ }
+                  newlyUploadedItems.forEach(it => {
+                    it.storage_path = '';
+                    it.status = 'draft';
+                    it.progress = 0;
+                  });
+                }
+                renderVoiceListForCard(recId);
+                showAlert(
+                  wasCancelled
+                    ? 'Đã hủy tải tệp âm thanh lên. Điểm và nhận xét vẫn được giữ nguyên trên màn hình, chưa lưu lên máy chủ.'
+                    : 'Tải tệp âm thanh thất bại — chưa lưu điểm để tránh mất dữ liệu. Vui lòng bấm "Thử lại" trên tệp bị lỗi hoặc xóa tệp đó rồi lưu lại.',
+                  wasCancelled ? 'warning' : 'danger'
+                );
+                return;
+              }
             }
 
-            // 2. Gọi hàm RPC lưu kết quả chấm điểm
+            // 2. Tất cả tệp đã có storage_path hợp lệ -> gọi RPC lưu kết quả chấm điểm & danh sách nhận xét giọng nói
+            const feedbackAudiosPayload = voiceItems.map((it, idx) => ({
+              position: idx + 1,
+              storage_path: it.storage_path,
+              mime_type: it.mime_type || 'audio/webm',
+              duration_seconds: Math.max(0, Math.round(Number(it.duration_seconds || 0))),
+              label: String(it.label || '').trim() || null
+            }));
+
             submitBtn.textContent = '⏳ Đang lưu điểm & XP...';
-            const res = await window.Admin.gradeRecording({
-              recordingId: recId,
-              submissionId: recId,
-              score,
-              comment,
-              teacherAudioUrl,
-              teacherAudioMime,
-              teacherAudioDuration,
-              takeNotes,
-              sendNotification
-            });
-
-            // Thu hồi objectUrl nếu có
-            if (cardVoiceDrafts.has(recId)) {
-              const draft = cardVoiceDrafts.get(recId);
-              if (draft && draft.objectUrl) URL.revokeObjectURL(draft.objectUrl);
-              cardVoiceDrafts.delete(recId);
+            let res;
+            try {
+              res = await window.Admin.gradeRecording({
+                recordingId: recId,
+                submissionId: recId,
+                score,
+                comment,
+                feedbackAudios: feedbackAudiosPayload,
+                takeNotes,
+                sendNotification
+              });
+            } catch (rpcErr) {
+              // Dọn các tệp vừa tải lên trong lượt này nếu RPC lưu điểm thất bại để tránh tệp mồ côi
+              if (newlyUploadedItems.length > 0) {
+                const toClean = newlyUploadedItems.map(it => it.storage_path).filter(Boolean);
+                try {
+                  await window.Admin.deleteTeacherVoiceFeedbackFiles(toClean);
+                } catch (_) { /* ignore */ }
+                newlyUploadedItems.forEach(it => {
+                  it.storage_path = '';
+                  it.status = 'draft';
+                  it.progress = 0;
+                });
+                renderVoiceListForCard(recId);
+              }
+              throw rpcErr;
             }
+
+            // 3. Sau khi DB đã lưu thành công -> xóa các tệp nhận xét cũ đã bị giáo viên gỡ bỏ bằng Storage API
+            const removedPaths = (res && Array.isArray(res.removed_storage_paths)) ? res.removed_storage_paths : [];
+            if (removedPaths.length > 0 && window.Admin && typeof window.Admin.deleteTeacherVoiceFeedbackFiles === 'function') {
+              try {
+                await window.Admin.deleteTeacherVoiceFeedbackFiles(removedPaths);
+              } catch (cleanErr) {
+                console.warn('Không thể dọn tệp nhận xét cũ trong Storage:', cleanErr);
+              }
+            }
+
+            // Thu hồi mọi objectUrl tạm của card này
+            voiceItems.forEach(it => {
+              if (it && it.objectUrl) {
+                try { URL.revokeObjectURL(it.objectUrl); } catch (_) { /* ignore */ }
+              }
+            });
+            cardVoiceListMap.delete(recId);
+            cardSessionOrphansMap.delete(recId);
 
             const xpBonus = (res && res.xp_awarded > 0)
               ? ` (+${res.xp_awarded} XP cho học sinh)`
               : (res && res.already_rewarded ? ' (Điểm XP đã được tính trước đó)' : '');
             const changesCount = (res && Number.isFinite(Number(res.changes_count))) ? Number(res.changes_count) : 0;
+            const voiceSavedCount = feedbackAudiosPayload.length;
+            const voiceSuffix = voiceSavedCount > 0 ? ` · ${voiceSavedCount} lời nhận xét giọng nói` : '';
             let summaryMsg = '';
             if (!sendNotification) {
-              summaryMsg = `Đã lưu điểm ${score}/100${xpBonus} (không gửi thông báo cho học viên).`;
+              summaryMsg = `Đã lưu điểm ${score}/100${voiceSuffix}${xpBonus} (không gửi thông báo cho học viên).`;
             } else if (changesCount > 0 && res && res.notification_sent !== false) {
-              summaryMsg = `Đã chấm và báo cho học viên: ${changesCount} phần được sửa — Điểm: ${score}/100${xpBonus}.`;
+              summaryMsg = `Đã chấm và báo cho học viên: ${changesCount} phần được sửa — Điểm: ${score}/100${voiceSuffix}${xpBonus}.`;
             } else if (res && res.notification_sent === false) {
-              summaryMsg = `Đã lưu điểm ${score}/100${xpBonus} (không có thay đổi mới nên không gửi thêm thông báo).`;
+              summaryMsg = `Đã lưu điểm ${score}/100${voiceSuffix}${xpBonus} (không có thay đổi mới nên không gửi thêm thông báo).`;
             } else {
-              summaryMsg = `Đã chấm và gửi thông báo cho học viên — Điểm: ${score}/100${xpBonus}.`;
+              summaryMsg = `Đã chấm và gửi thông báo cho học viên — Điểm: ${score}/100${voiceSuffix}${xpBonus}.`;
             }
             showAlert(summaryMsg, 'success');
 
-            // Cập nhật lại danh sách và số lượng chờ chấm
+            // Tải lại từ DB để giáo viên nghe lại trực tiếp các lời nhận xét đã lưu
             await loadRecordings();
 
           } catch (err) {
+            activeUploadAbortMap.delete(recId);
+            if (uploadBarEl) uploadBarEl.style.display = 'none';
             console.error('Lỗi khi chấm bài ghi âm:', err);
             let errMsg = err.message || err || 'Lỗi không xác định khi lưu điểm';
             if (typeof errMsg === 'string' && errMsg.includes('xp_transactions_source_type_check')) {

@@ -196,8 +196,8 @@ window.AdminLessonReview = (function () {
             </div>
 
             <div class="form-group" style="margin: 10px 0 0 0;">
-              <label class="form-label" style="font-size: 12.5px; color: var(--text-muted);">💡 Giải thích đáp án (hiển thị ngay sau khi học viên kiểm tra)</label>
-              <textarea class="form-control lr-ed-explanation" data-qidx="${qIdx}" rows="2" placeholder="Ví dụ: Cấu trúc '太……了' dùng để biểu thị mức độ cao...">${esc(q.explanation)}</textarea>
+              <label class="form-label" style="font-size: 12.5px; color: var(--text-muted);">💡 Giải thích đáp án (Enter để xuống dòng · hiển thị ngay sau khi học viên kiểm tra)</label>
+              <textarea class="form-control tn-auto-textarea lr-ed-explanation" data-qidx="${qIdx}" rows="3" data-max-len="2000" placeholder="Ví dụ: Cấu trúc '太……了' dùng để biểu thị mức độ cao...">${esc(q.explanation)}</textarea>
             </div>
           </div>
         `}
@@ -813,6 +813,13 @@ window.AdminLessonReview = (function () {
         if (q) { q.explanation = ta.value; setDirty(true); }
       });
     });
+    if (window.Admin && typeof window.Admin.attachMultilineNoteFields === 'function') {
+      window.Admin.attachMultilineNoteFields(listEl, { maxLen: 2000 });
+      const lrDesc = el('lr-ed-desc');
+      if (lrDesc && lrDesc.parentNode) {
+        window.Admin.attachMultilineNoteFields(lrDesc.parentNode, { maxLen: 2000 });
+      }
+    }
 
     // MCQ Single & Multi & Listening MCQ options
     listEl.querySelectorAll('.lr-ed-opt-corr').forEach(inp => {
