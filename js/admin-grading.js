@@ -219,47 +219,66 @@ document.addEventListener('DOMContentLoaded', async function () {
         return;
       }
 
-      gradingListContainer.innerHTML = list.map(rec => {
-        const student = rec.student || {};
-        const studentName = student.display_name || student.username || 'Học sinh';
-        const studentUsername = student.username ? `@${student.username}` : '';
-        const className = rec.class ? `${rec.class.name} (${rec.class.level || ''})` : 'Lớp học';
-        const assignTitle = rec.assignment ? rec.assignment.title : (rec.lesson ? `Bài ${rec.lesson.order_index}: ${rec.lesson.title_zh}` : 'Bài tập ghi âm');
-        const rewardXp = rec.assignment ? (rec.assignment.reward_xp || 30) : 30;
-        const submittedDate = window.DateTimeVN
-          ? window.DateTimeVN.formatDateTime(rec.created_at)
-          : new Date(rec.created_at).toLocaleString('vi-VN');
+      const safeItems = Array.isArray(list) ? list : [];
+      const validRecs = [];
 
-        const isGraded = (rec.status === 'graded');
-        const currentScore = (rec.score !== null && rec.score !== undefined) ? rec.score : '';
-        const currentComment = rec.teacher_comment || '';
-        const takes = rec.recordings || [];
+      gradingListContainer.innerHTML = safeItems.map((rec, recIdx) => {
+        try {
+          if (!rec || typeof rec !== 'object' || !rec.id) {
+            throw new Error(`Dữ liệu bài nộp không hợp lệ ở vị trí #${recIdx + 1}`);
+          }
+          const student = rec.student || {};
+          const studentName = student.display_name || student.username || 'Học sinh';
+          const studentUsername = student.username ? `@${student.username}` : '';
+          const className = rec.class
+            ? `${rec.class.name || 'Lớp học'}${rec.class.level ? ` (${rec.class.level})` : ''}`
+            : 'Lớp học';
+          const assignTitle = rec.assignment
+            ? (rec.assignment.title || 'Bài tập ghi âm')
+            : (rec.lesson ? `Bài ${rec.lesson.order_index || ''}: ${rec.lesson.title_zh || ''}` : 'Bài tập ghi âm');
+          const rewardXp = rec.assignment ? (rec.assignment.reward_xp || 30) : 30;
+          const submittedDate = rec.created_at
+            ? (window.DateTimeVN
+              ? window.DateTimeVN.formatDateTime(rec.created_at)
+              : new Date(rec.created_at).toLocaleString('vi-VN'))
+            : 'Chưa rõ';
 
-        // Khởi tạo / khôi phục tập hợp theo dõi tiến độ nghe
-        const listenedSet = cardListenedMap.get(rec.id) || new Set();
-        cardListenedMap.set(rec.id, listenedSet);
-        const allListened = takes.length > 0 && listenedSet.size >= takes.length;
+          const isGraded = (rec.status === 'graded');
+          const currentScore = (rec.score !== null && rec.score !== undefined) ? rec.score : '';
+          const currentComment = rec.teacher_comment || '';
+          const takes = Array.isArray(rec.recordings) ? rec.recordings.filter(t => t && typeof t === 'object') : [];
+          const normalizedVoices = typeof window.normalizeFeedbackAudiosList === 'function'
+            ? window.normalizeFeedbackAudiosList(rec.feedback_audios, rec.teacher_audio_url, rec.teacher_audio_mime, rec.teacher_audio_duration)
+            : (Array.isArray(rec.feedback_audios) ? rec.feedback_audios : []);
+          rec.feedback_audios = normalizedVoices;
+          validRecs.push(rec);
 
-        return `
-          <div class="grading-card" id="rec-card-${rec.id}" data-student-id="${rec.student_id || ''}" style="${isGraded ? 'opacity: 0.95;' : 'border-left: 4px solid var(--primary);'}">
+          // Khởi tạo / khôi phục tập hợp theo dõi tiến độ nghe
+          const listenedSet = cardListenedMap.get(rec.id) || new Set();
+          cardListenedMap.set(rec.id, listenedSet);
+          const allListened = takes.length > 0 && listenedSet.size >= takes.length;
+          const safeRecId = escapeHtml(rec.id);
+
+          return `
+          <div class="grading-card" id="rec-card-${safeRecId}" data-student-id="${escapeHtml(rec.student_id || '')}" style="${isGraded ? 'opacity: 0.95;' : 'border-left: 4px solid var(--primary);'}">
             <!-- Thông tin học sinh & Lớp học -->
             <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
               <div>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                  <strong style="font-size: 16px; color: var(--text-main);">${studentName}</strong>
-                  ${studentUsername ? `<span style="font-size: 12px; color: var(--text-muted); font-weight: 500;">(${studentUsername})</span>` : ''}
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <strong style="font-size: 16px; color: var(--text-main);">${escapeHtml(studentName)}</strong>
+                  ${studentUsername ? `<span style="font-size: 12px; color: var(--text-muted); font-weight: 500;">(${escapeHtml(studentUsername)})</span>` : ''}
                   <span class="badge-status ${isGraded ? 'badge-ongoing' : 'badge-paused'}">
                     ${isGraded ? '🟢 Đã chấm' : '🟡 Chờ chấm'}
                   </span>
                 </div>
                 <div style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
-                  Lớp: <strong>${className}</strong> · Bài: <strong>${assignTitle}</strong> · Nộp lúc: ${submittedDate}
+                  Lớp: <strong>${escapeHtml(className)}</strong> · Bài: <strong>${escapeHtml(assignTitle)}</strong> · Nộp lúc: ${escapeHtml(submittedDate)}
                 </div>
               </div>
 
               <div style="text-align: right;">
                 <span style="font-size: 12px; color: var(--text-muted);">Thưởng tối đa:</span>
-                <strong style="color: #ca8a04; font-size: 14px;">+${rewardXp} XP</strong>
+                <strong style="color: #ca8a04; font-size: 14px;">+${escapeHtml(rewardXp)} XP</strong>
               </div>
             </div>
 
@@ -268,12 +287,12 @@ document.addEventListener('DOMContentLoaded', async function () {
               <div style="font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px;">
                 Đề bài luyện đọc tiếng Trung:
               </div>
-              <div style="font-size: 18px; font-weight: 800; color: var(--text-main); font-family: 'PingFang SC', sans-serif;">
-                ${rec.prompt_text || 'Bài đọc tiếng Trung'}
+              <div style="font-size: 18px; font-weight: 800; color: var(--text-main); font-family: 'PingFang SC', sans-serif; overflow-wrap: anywhere;">
+                ${escapeHtml(rec.prompt_text || 'Bài đọc tiếng Trung')}
               </div>
               ${rec.prompt_pinyin ? `
-                <div style="font-size: 14px; color: var(--primary); font-family: sans-serif; margin-top: 2px;">
-                  ${rec.prompt_pinyin}
+                <div style="font-size: 14px; color: var(--primary); font-family: sans-serif; margin-top: 2px; overflow-wrap: anywhere;">
+                  ${escapeHtml(rec.prompt_pinyin)}
                 </div>
               ` : ''}
             </div>
@@ -285,37 +304,40 @@ document.addEventListener('DOMContentLoaded', async function () {
                   🎙️ Các bản ghi âm của học sinh (${takes.length} bản):
                 </div>
                 <div style="font-size: 12px; color: var(--text-muted);">
-                  Tiến độ nghe: <strong id="listened-counter-${rec.id}" style="color: ${allListened ? '#16a34a' : 'var(--primary)'};">${listenedSet.size}/${takes.length}</strong>
+                  Tiến độ nghe: <strong id="listened-counter-${safeRecId}" style="color: ${allListened ? '#16a34a' : 'var(--primary)'};">${listenedSet.size}/${takes.length}</strong>
                 </div>
               </div>
 
-              <div id="takes-list-${rec.id}" style="display: flex; flex-direction: column; gap: 8px;">
+              <div id="takes-list-${safeRecId}" style="display: flex; flex-direction: column; gap: 8px;">
                 ${takes.map((take, tIdx) => {
                   const isTakeListened = listenedSet.has(tIdx);
-                  const takeTrackKey = `grading:take:${rec.id}:${take.id || tIdx}`;
+                  const safeTakeId = escapeHtml(take.id || tIdx);
+                  const takeTrackKey = `grading:take:${safeRecId}:${safeTakeId}`;
+                  const takePos = Number(take.position) || (tIdx + 1);
+                  const takeDur = Number(take.duration_seconds || 0);
                   return `
-                    <div class="take-grading-item" id="take-item-${take.id || tIdx}" style="flex-direction: column; align-items: stretch; gap: 8px;">
+                    <div class="take-grading-item" id="take-item-${safeTakeId}" style="flex-direction: column; align-items: stretch; gap: 8px;">
                       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
                         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                          <strong style="font-size: 13px; color: var(--text-main);">Bản ghi ${take.position || tIdx + 1}</strong>
-                          ${take.duration_seconds > 0 ? `
+                          <strong style="font-size: 13px; color: var(--text-main);">Bản ghi ${takePos}</strong>
+                          ${takeDur > 0 ? `
                             <span style="font-size: 11px; background: rgba(59, 130, 246, 0.15); color: var(--primary); padding: 2px 6px; border-radius: 4px; font-weight: 600;">
-                              ${formatDuration(take.duration_seconds)}
+                              ${formatDuration(takeDur)}
                             </span>
                           ` : ''}
-                          <span id="badge-listened-${rec.id}-${tIdx}" style="font-size: 11px; color: ${isTakeListened ? '#16a34a' : 'var(--text-muted)'}; font-weight: ${isTakeListened ? '700' : '400'}; font-style: ${isTakeListened ? 'normal' : 'italic'};">
+                          <span id="badge-listened-${safeRecId}-${tIdx}" style="font-size: 11px; color: ${isTakeListened ? '#16a34a' : 'var(--text-muted)'}; font-weight: ${isTakeListened ? '700' : '400'}; font-style: ${isTakeListened ? 'normal' : 'italic'};">
                             ${isTakeListened ? '🟢 Đã nghe' : '⚪ Chưa nghe'}
                           </span>
                         </div>
-                        <button type="button" class="btn btn-outline btn-sm btn-delete-take-admin" data-rec-id="${rec.id}" data-take-id="${take.id}" data-track-key="${takeTrackKey}" data-url="${take.storage_path}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 3px 8px; min-height: 36px;" title="Xóa bản ghi này">
+                        <button type="button" class="btn btn-outline btn-sm btn-delete-take-admin" data-rec-id="${safeRecId}" data-take-id="${safeTakeId}" data-track-key="${takeTrackKey}" data-url="${escapeHtml(take.storage_path || '')}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 3px 8px; min-height: 36px;" title="Xóa bản ghi này">
                           🗑️ Xóa bản
                         </button>
                       </div>
-                      <div class="rec-player-slot" data-rp-kind="take" data-rp-key="${takeTrackKey}" data-rec-id="${rec.id}" data-take-idx="${tIdx}" data-url="${take.storage_path}" data-mime="${take.mime_type || ''}" data-dur="${take.duration_seconds || 0}"></div>
+                      <div class="rec-player-slot" data-rp-kind="take" data-rp-key="${takeTrackKey}" data-rec-id="${safeRecId}" data-take-idx="${tIdx}" data-url="${escapeHtml(take.storage_path || '')}" data-mime="${escapeHtml(take.mime_type || '')}" data-dur="${takeDur}"></div>
                       ${take.id && !String(take.id).startsWith('legacy-') ? `
                         <div class="corr-take-note-wrap">
-                          <label class="corr-take-note-label" for="take-note-${escapeHtml(take.id)}">✏️ Ghi chú sửa lỗi cho Bản ghi ${take.position || tIdx + 1} (tùy chọn — Enter để xuống dòng):</label>
-                          <textarea id="take-note-${escapeHtml(take.id)}" class="form-control tn-auto-textarea input-take-note" rows="3" data-max-len="2000" data-rec-id="${escapeHtml(rec.id)}" data-take-id="${escapeHtml(take.id)}" data-orig-note="${escapeHtml(take.teacher_note || '')}" data-take-label="Bản ghi ${take.position || tIdx + 1}" placeholder="Ví dụ:&#10;- Lỗi thanh 3 ở từ thứ hai&#10;- Cần đọc rõ âm bật hơi hơn...">${escapeHtml(take.teacher_note || '')}</textarea>
+                          <label class="corr-take-note-label" for="take-note-${safeTakeId}">✏️ Ghi chú sửa lỗi cho Bản ghi ${takePos} (tùy chọn — Enter để xuống dòng):</label>
+                          <textarea id="take-note-${safeTakeId}" class="form-control tn-auto-textarea input-take-note" rows="3" data-max-len="2000" data-rec-id="${safeRecId}" data-take-id="${safeTakeId}" data-orig-note="${escapeHtml(take.teacher_note || '')}" data-take-label="Bản ghi ${takePos}" placeholder="Ví dụ:&#10;- Lỗi thanh 3 ở từ thứ hai&#10;- Cần đọc rõ âm bật hơi hơn...">${escapeHtml(take.teacher_note || '')}</textarea>
                         </div>
                       ` : ''}
                     </div>
@@ -326,10 +348,10 @@ document.addEventListener('DOMContentLoaded', async function () {
               <!-- Thanh công cụ âm thanh bổ trợ -->
               <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px; border-top: 1px dashed var(--border-color); padding-top: 10px;">
                 ${rec.sample_audio_url ? `
-                  <div class="rec-player-slot" data-rp-kind="sample" data-rp-key="grading:sample:${rec.id}" data-rec-id="${rec.id}" data-url="${rec.sample_audio_url}" data-title="🔊 Audio đọc mẫu"></div>
+                  <div class="rec-player-slot" data-rp-kind="sample" data-rp-key="grading:sample:${safeRecId}" data-rec-id="${safeRecId}" data-url="${escapeHtml(rec.sample_audio_url)}" data-title="🔊 Audio đọc mẫu"></div>
                 ` : ''}
                 <div style="display: flex; justify-content: flex-end;">
-                  <button type="button" class="btn btn-outline btn-sm btn-delete-recording" data-id="${rec.id}" data-url="${rec.audio_url}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 4px 10px;" title="Xóa toàn bộ bài nộp này">
+                  <button type="button" class="btn btn-outline btn-sm btn-delete-recording" data-id="${safeRecId}" data-url="${escapeHtml(rec.audio_url || '')}" style="color: var(--danger); border-color: var(--danger-border); font-size: 11px; padding: 4px 10px; min-height: 36px;" title="Xóa toàn bộ bài nộp này">
                     🗑️ Xóa toàn bộ bài nộp
                   </button>
                 </div>
@@ -337,11 +359,11 @@ document.addEventListener('DOMContentLoaded', async function () {
             </div>
 
             <!-- Form chấm điểm & nhận xét (Hỗ trợ cả Chữ & Giọng nói) -->
-            <form class="form-grade-recording" data-id="${escapeHtml(rec.id)}" data-is-graded="${isGraded ? '1' : '0'}" data-orig-score="${isGraded ? escapeHtml(currentScore) : ''}" data-orig-comment="${escapeHtml(currentComment)}" data-has-voice="${rec.teacher_audio_url ? '1' : '0'}">
-              <div style="display: grid; grid-template-columns: 140px 1fr; gap: 12px; align-items: start;">
+            <form class="form-grade-recording" data-id="${safeRecId}" data-is-graded="${isGraded ? '1' : '0'}" data-orig-score="${isGraded ? escapeHtml(currentScore) : ''}" data-orig-comment="${escapeHtml(currentComment)}" data-has-voice="${normalizedVoices.length > 0 ? '1' : '0'}">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: start;">
                 <div class="form-group" style="margin-bottom: 0;">
                   <label class="form-label" style="font-size: 12px; font-weight: 700;">Điểm số (0 - 100) *</label>
-                  <input type="number" min="0" max="100" class="form-control input-score" required value="${escapeHtml(currentScore)}" placeholder="Ví dụ: 85" style="font-weight: 700; font-size: 15px;">
+                  <input type="number" min="0" max="100" class="form-control input-score" required value="${escapeHtml(currentScore)}" placeholder="Ví dụ: 85" style="font-weight: 700; font-size: 16px;">
                 </div>
 
                 <div class="form-group" style="margin-bottom: 0;">
@@ -353,52 +375,52 @@ document.addEventListener('DOMContentLoaded', async function () {
               </div>
 
               <!-- Khung nhận xét bằng giọng nói của cô giáo (hỗ trợ tối đa 10 bản ghi) -->
-              <div class="teacher-voice-box mvf-box" data-rec-id="${escapeHtml(rec.id)}">
+              <div class="teacher-voice-box mvf-box" data-rec-id="${safeRecId}">
                 <div class="mvf-header">
                   <div class="mvf-title">
                     🎙️ Nhận xét bằng giọng nói của cô giáo
-                    <span id="mvf-count-${escapeHtml(rec.id)}" class="mvf-count-badge">(${(rec.feedback_audios || []).length}/10)</span>
+                    <span id="mvf-count-${safeRecId}" class="mvf-count-badge">(${normalizedVoices.length}/10)</span>
                   </div>
-                  <div id="mvf-saved-badge-${escapeHtml(rec.id)}" class="mvf-saved-badge" style="${(rec.feedback_audios && rec.feedback_audios.length > 0) ? '' : 'display:none;'}">
+                  <div id="mvf-saved-badge-${safeRecId}" class="mvf-saved-badge" style="${normalizedVoices.length > 0 ? '' : 'display:none;'}">
                     🟢 Nghe lại các lời nhận xét đã lưu
                   </div>
                 </div>
 
-                <div id="mvf-list-${escapeHtml(rec.id)}" class="mvf-list" aria-live="polite"></div>
+                <div id="mvf-list-${safeRecId}" class="mvf-list" aria-live="polite"></div>
 
-                <div id="mvf-recorder-status-${escapeHtml(rec.id)}" class="mvf-recorder-status" style="display: none;">
-                  <span id="mvf-recorder-label-${escapeHtml(rec.id)}" class="mvf-recorder-label">🔴 Đang thu âm lời nhận xét...</span>
-                  <span id="teacher-timer-${escapeHtml(rec.id)}" class="mvf-timer">00:00 / 02:00</span>
-                  <button type="button" class="btn btn-danger btn-sm btn-stop-teacher-voice mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                <div id="mvf-recorder-status-${safeRecId}" class="mvf-recorder-status" style="display: none;">
+                  <span id="mvf-recorder-label-${safeRecId}" class="mvf-recorder-label">🔴 Đang thu âm lời nhận xét...</span>
+                  <span id="teacher-timer-${safeRecId}" class="mvf-timer">00:00 / 02:00</span>
+                  <button type="button" class="btn btn-danger btn-sm btn-stop-teacher-voice mvf-action-btn" data-id="${safeRecId}">
                     ⏹️ Dừng thu âm
                   </button>
                 </div>
 
-                <div id="mvf-upload-bar-${escapeHtml(rec.id)}" class="mvf-upload-bar" style="display: none;">
-                  <span id="mvf-upload-text-${escapeHtml(rec.id)}" class="mvf-upload-text">⏳ Đang tải tệp âm thanh lên...</span>
-                  <button type="button" class="btn btn-outline btn-sm btn-cancel-voice-upload mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                <div id="mvf-upload-bar-${safeRecId}" class="mvf-upload-bar" style="display: none;">
+                  <span id="mvf-upload-text-${safeRecId}" class="mvf-upload-text">⏳ Đang tải tệp âm thanh lên...</span>
+                  <button type="button" class="btn btn-outline btn-sm btn-cancel-voice-upload mvf-action-btn" data-id="${safeRecId}">
                     ⏹️ Hủy tải lên
                   </button>
                 </div>
 
                 <div class="mvf-toolbar">
-                  <button type="button" class="btn btn-outline btn-sm btn-start-teacher-voice mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                  <button type="button" class="btn btn-outline btn-sm btn-start-teacher-voice mvf-action-btn" data-id="${safeRecId}">
                     ➕ Thu thêm lời nhận xét
                   </button>
-                  <button type="button" class="btn btn-outline btn-sm btn-upload-teacher-voice mvf-action-btn" data-id="${escapeHtml(rec.id)}">
+                  <button type="button" class="btn btn-outline btn-sm btn-upload-teacher-voice mvf-action-btn" data-id="${safeRecId}">
                     📁 Tải file âm thanh lên
                   </button>
-                  <input type="file" id="mvf-file-input-${escapeHtml(rec.id)}" class="mvf-file-input" data-id="${escapeHtml(rec.id)}" multiple accept=".mp3,.m4a,.mp4,.wav,.aac,.ogg,.webm,audio/*" style="display:none;">
+                  <input type="file" id="mvf-file-input-${safeRecId}" class="mvf-file-input" data-id="${safeRecId}" multiple accept=".mp3,.m4a,.mp4,.wav,.aac,.ogg,.webm,audio/*" style="display:none;">
                   <span class="mvf-hint">Tối đa 10 bản · mỗi bản tối đa 2 phút &amp; 5MB (.mp3, .m4a, .wav, .aac, .ogg, .webm)</span>
                 </div>
               </div>
 
               <!-- Tóm tắt thay đổi + Nút Lưu kết quả -->
               <div class="corr-teacher-savebar" style="margin-top: 12px;">
-                <div id="rec-corr-preview-${escapeHtml(rec.id)}" class="corr-teacher-preview" aria-live="polite"></div>
+                <div id="rec-corr-preview-${safeRecId}" class="corr-teacher-preview" aria-live="polite"></div>
                 <div class="corr-teacher-savebar-actions">
                   <label class="corr-notif-toggle">
-                    <input type="checkbox" class="input-send-notif" data-rec-id="${escapeHtml(rec.id)}" checked>
+                    <input type="checkbox" class="input-send-notif" data-rec-id="${safeRecId}" checked>
                     <span>Gửi thông báo cho học viên</span>
                   </label>
                   <button type="submit" class="btn btn-primary btn-submit-grade" style="min-height: 44px; padding: 0 20px;">
@@ -409,7 +431,24 @@ document.addEventListener('DOMContentLoaded', async function () {
             </form>
           </div>
         `;
+        } catch (cardErr) {
+          console.error('Lỗi hiển thị một bài nộp ghi âm:', rec && rec.id, cardErr, cardErr && cardErr.stack);
+          return `
+            <div class="grading-card grading-card-error" style="border-left: 4px solid var(--danger); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+              <div style="font-size: 13.5px; color: var(--danger); font-weight: 600;">
+                ⚠️ Không hiển thị được bài này
+              </div>
+              <button type="button" class="btn btn-outline btn-sm btn-retry-single-card" style="min-height: 40px;">
+                🔄 Thử lại
+              </button>
+            </div>
+          `;
+        }
       }).join('');
+
+      gradingListContainer.querySelectorAll('.btn-retry-single-card').forEach(btn => {
+        btn.addEventListener('click', loadRecordings);
+      });
 
       // Khởi tạo trình phát dùng chung (giữ nguyên âm thanh đang chạy nếu chỉ làm mới danh sách)
       const activeTrackKeys = new Set();
@@ -498,25 +537,34 @@ document.addEventListener('DOMContentLoaded', async function () {
         });
       });
 
-      // Khởi tạo danh sách nhiều bản ghi nhận xét giọng nói cho từng bài nộp
-      list.forEach(rec => {
-        const seeded = (Array.isArray(rec.feedback_audios) ? rec.feedback_audios : []).map(fa => ({
-          localId: nextLocalVoiceId(),
-          id: fa.id || null,
-          storage_path: fa.storage_path || '',
-          mime_type: fa.mime_type || 'audio/webm',
-          duration_seconds: Number(fa.duration_seconds || 0),
-          label: fa.label || '',
-          blob: null,
-          objectUrl: '',
-          source: 'saved',
-          status: 'saved',
-          progress: 100,
-          errorMsg: '',
-          isSafariRisk: isSafariRiskAudio(fa.mime_type, fa.storage_path)
-        }));
-        cardVoiceListMap.set(rec.id, seeded);
-        cardOrigVoiceSigMap.set(rec.id, buildVoiceSignature(seeded));
+      // Khởi tạo danh sách nhiều bản ghi nhận xét giọng nói cho từng bài nộp (chịu lỗi theo từng bài)
+      validRecs.forEach(rec => {
+        try {
+          const normalized = typeof window.normalizeFeedbackAudiosList === 'function'
+            ? window.normalizeFeedbackAudiosList(rec.feedback_audios, rec.teacher_audio_url, rec.teacher_audio_mime, rec.teacher_audio_duration)
+            : (Array.isArray(rec.feedback_audios) ? rec.feedback_audios : []);
+          const seeded = normalized.map(fa => ({
+            localId: nextLocalVoiceId(),
+            id: fa.id || null,
+            storage_path: fa.storage_path || '',
+            mime_type: fa.mime_type || 'audio/webm',
+            duration_seconds: Number(fa.duration_seconds || 0),
+            label: fa.label || '',
+            blob: null,
+            objectUrl: '',
+            source: 'saved',
+            status: 'saved',
+            progress: 100,
+            errorMsg: '',
+            isSafariRisk: isSafariRiskAudio(fa.mime_type, fa.storage_path)
+          }));
+          cardVoiceListMap.set(rec.id, seeded);
+          cardOrigVoiceSigMap.set(rec.id, buildVoiceSignature(seeded));
+        } catch (seedErr) {
+          console.error('Lỗi khởi tạo danh sách nhận xét giọng nói cho bài:', rec && rec.id, seedErr, seedErr && seedErr.stack);
+          cardVoiceListMap.set(rec.id, []);
+          cardOrigVoiceSigMap.set(rec.id, '[]');
+        }
       });
 
       function stopActiveRecorder(recId) {
@@ -1005,8 +1053,14 @@ document.addEventListener('DOMContentLoaded', async function () {
         });
       });
 
-      // Vẽ danh sách lời nhận xét ban đầu cho từng card
-      list.forEach(rec => renderVoiceListForCard(rec.id));
+      // Vẽ danh sách lời nhận xét ban đầu cho từng card (bọc try/catch độc lập theo từng bài)
+      validRecs.forEach(rec => {
+        try {
+          renderVoiceListForCard(rec.id);
+        } catch (voiceRenderErr) {
+          console.error('Lỗi vẽ khung nhận xét giọng nói cho bài:', rec && rec.id, voiceRenderErr, voiceRenderErr && voiceRenderErr.stack);
+        }
+      });
 
       function updateRecordingPreview(recId) {
         const previewEl = document.getElementById(`rec-corr-preview-${recId}`);
@@ -1400,13 +1454,13 @@ document.addEventListener('DOMContentLoaded', async function () {
       }
 
     } catch (err) {
-      console.error('Lỗi chi tiết khi tải bài ghi âm:', err);
+      console.error('Lỗi chi tiết khi tải bài ghi âm:', err, err && err.stack);
       gradingListContainer.innerHTML = `
         <div class="card" style="color: var(--danger); text-align: center; padding: 36px 20px;">
           <div style="font-size: 32px; margin-bottom: 8px;">⚠️</div>
           <div style="font-weight: 700; font-size: 16px; margin-bottom: 6px;">Không thể tải danh sách bài tập ghi âm</div>
-          <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 16px;">${err.message || err}</div>
-          <button type="button" class="btn btn-outline btn-sm btn-retry-load" style="margin: 0 auto; display: inline-flex; align-items: center; gap: 6px;">
+          <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 16px;">Đã xảy ra sự cố kết nối hoặc dữ liệu tạm thời. Vui lòng bấm Thử lại hoặc tải lại trang.</div>
+          <button type="button" class="btn btn-outline btn-sm btn-retry-load" style="margin: 0 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 18px;">
             🔄 Thử lại
           </button>
         </div>

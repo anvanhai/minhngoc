@@ -420,20 +420,12 @@ window.Student = (function () {
       }
 
       const subAudioRows = rec ? (feedbackAudiosBySubId.get(rec.id) || []) : [];
-      if (subAudioRows.length > 0) {
-        merged.feedback_audios = [...subAudioRows].sort((x, y) => x.position - y.position);
-      } else if (merged.teacher_audio_url && String(merged.teacher_audio_url).trim()) {
-        merged.feedback_audios = [{
-          id: 'legacy-voice',
-          position: 1,
-          storage_path: String(merged.teacher_audio_url).trim(),
-          mime_type: merged.teacher_audio_mime || 'audio/webm',
-          duration_seconds: Math.max(0, Math.round(Number(merged.teacher_audio_duration || 0))),
-          label: ''
-        }];
-      } else {
-        merged.feedback_audios = [];
-      }
+      merged.feedback_audios = window.normalizeFeedbackAudiosList(
+        subAudioRows,
+        merged.teacher_audio_url,
+        merged.teacher_audio_mime,
+        merged.teacher_audio_duration
+      );
 
       const nextStatus = merged.status || a.userStatus;
       return {

@@ -1300,17 +1300,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         }
 
         const hasComment = Boolean(sub && sub.teacher_comment && String(sub.teacher_comment).trim());
-        const pastVoiceAudios = (sub && Array.isArray(sub.feedback_audios) && sub.feedback_audios.length > 0)
-          ? sub.feedback_audios.filter(v => v && v.storage_path && String(v.storage_path).trim())
-          : (sub && sub.teacher_audio_url && String(sub.teacher_audio_url).trim()
-            ? [{
-                position: 1,
-                storage_path: String(sub.teacher_audio_url).trim(),
-                mime_type: sub.teacher_audio_mime || '',
-                duration_seconds: Number(sub.teacher_audio_duration || 0),
-                label: ''
-              }]
-            : []);
+        const pastVoiceAudios = (sub && typeof window.normalizeFeedbackAudiosList === 'function')
+          ? window.normalizeFeedbackAudiosList(sub.feedback_audios, sub.teacher_audio_url, sub.teacher_audio_mime, sub.teacher_audio_duration)
+          : [];
         const hasVoice = pastVoiceAudios.length > 0;
 
         return `
@@ -1361,17 +1353,9 @@ document.addEventListener('DOMContentLoaded', async function () {
           const item = pastReviewAssignments[idx];
           const sub = item && item.submission;
           if (!sub) return;
-          const pastVoiceAudios = (Array.isArray(sub.feedback_audios) && sub.feedback_audios.length > 0)
-            ? sub.feedback_audios.filter(v => v && v.storage_path && String(v.storage_path).trim())
-            : (sub.teacher_audio_url && String(sub.teacher_audio_url).trim()
-              ? [{
-                  position: 1,
-                  storage_path: String(sub.teacher_audio_url).trim(),
-                  mime_type: sub.teacher_audio_mime || '',
-                  duration_seconds: Number(sub.teacher_audio_duration || 0),
-                  label: ''
-                }]
-              : []);
+          const pastVoiceAudios = typeof window.normalizeFeedbackAudiosList === 'function'
+            ? window.normalizeFeedbackAudiosList(sub.feedback_audios, sub.teacher_audio_url, sub.teacher_audio_mime, sub.teacher_audio_duration)
+            : [];
           const va = pastVoiceAudios[vIdx];
           if (!va || !va.storage_path) return;
           window.RecordingPlayer.createRecordingPlayer(slot, {
@@ -1793,18 +1777,9 @@ document.addEventListener('DOMContentLoaded', async function () {
       const escapeHtmlSafe = (window.LessonReviewShared && typeof window.LessonReviewShared.escapeHtml === 'function')
         ? window.LessonReviewShared.escapeHtml
         : (s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
-      const lessonTeacherVoices = (sub && Array.isArray(sub.feedback_audios) && sub.feedback_audios.length > 0)
-        ? sub.feedback_audios.filter(v => v && v.storage_path && String(v.storage_path).trim())
-        : (sub && sub.teacher_audio_url && String(sub.teacher_audio_url).trim()
-          ? [{
-              id: 'legacy-voice',
-              position: 1,
-              storage_path: String(sub.teacher_audio_url).trim(),
-              mime_type: sub.teacher_audio_mime || '',
-              duration_seconds: Number(sub.teacher_audio_duration || 0),
-              label: ''
-            }]
-          : []);
+      const lessonTeacherVoices = (sub && typeof window.normalizeFeedbackAudiosList === 'function')
+        ? window.normalizeFeedbackAudiosList(sub.feedback_audios, sub.teacher_audio_url, sub.teacher_audio_mime, sub.teacher_audio_duration)
+        : [];
       const cleanComment = (sub && sub.teacher_comment && typeof sub.teacher_comment === 'string')
         ? sub.teacher_comment.trim()
         : '';

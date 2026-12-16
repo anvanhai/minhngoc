@@ -88,4 +88,118 @@
 
     return data;
   };
+
+  /**
+   * Chuẩn hóa danh sách lời nhận xét bằng giọng nói của giáo viên (hỗ trợ tối đa 10 bản).
+   * Nguồn định nghĩa DUY NHẤT dùng chung cho cả phía giáo viên và học viên.
+   * Chịu được mọi dạng dữ liệu: null/rỗng, mảng, chuỗi JSON, đối tượng đơn lẻ,
+   * dữ liệu cũ chỉ có 1 đường dẫn (legacyUrl), mục thiếu trường; không bao giờ ném lỗi.
+   */
+  window.normalizeFeedbackAudiosList = function (rawList, legacyUrl, legacyMime, legacyDuration) {
+    try {
+      let candidates = [];
+      let parsed = rawList;
+
+      if (typeof parsed === 'string') {
+        const trimmed = parsed.trim();
+        if (trimmed && trimmed !== 'null' && trimmed !== 'undefined') {
+          if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+            try {
+              parsed = JSON.parse(trimmed);
+            } catch (_) {
+              parsed = [{ storage_path: trimmed }];
+            }
+          } else {
+            parsed = [{ storage_path: trimmed }];
+          }
+        } else {
+          parsed = [];
+        }
+      }
+
+      if (Array.isArray(parsed)) {
+        candidates = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.feedback_audios)) {
+          candidates = parsed.feedback_audios;
+        } else if (parsed.storage_path || parsed.url || parsed.path || parsed.audio_url) {
+          candidates = [parsed];
+        }
+      }
+
+      const normalized = [];
+      candidates.forEach((item, idx) => {
+        if (!item) return;
+        if (typeof item === 'string') {
+          const p = item.trim();
+          if (!p || p === 'null' || p === 'undefined') return;
+          normalized.push({
+            id: `voice-${idx + 1}`,
+            position: idx + 1,
+            storage_path: p,
+            mime_type: 'audio/webm',
+            duration_seconds: 0,
+            label: ''
+          });
+          return;
+        }
+        if (typeof item !== 'object') return;
+
+        const rawPath = item.storage_path || item.url || item.path || item.audio_url || '';
+        const storagePath = String(rawPath).trim();
+        if (!storagePath || storagePath === 'null' || storagePath === 'undefined') return;
+
+        const rawPos = Number(item.position);
+        const position = (Number.isFinite(rawPos) && rawPos >= 1) ? Math.floor(rawPos) : (idx + 1);
+
+        const rawMime = String(item.mime_type || item.mimeType || item.type || '').trim();
+        const mimeType = (rawMime && rawMime !== 'null' && rawMime !== 'undefined') ? rawMime : 'audio/webm';
+
+        const rawDur = Number(
+          item.duration_seconds !== undefined ? item.duration_seconds
+            : (item.durationSeconds !== undefined ? item.durationSeconds : (item.duration || 0))
+        );
+        const durationSeconds = (Number.isFinite(rawDur) && rawDur > 0) ? Math.round(rawDur) : 0;
+
+        const rawLabel = (item.label !== null && item.label !== undefined) ? String(item.label).trim() : '';
+        const label = (rawLabel && rawLabel !== 'null' && rawLabel !== 'undefined') ? rawLabel : '';
+
+        const rawId = (item.id !== null && item.id !== undefined) ? String(item.id).trim() : '';
+        const id = (rawId && rawId !== 'null' && rawId !== 'undefined') ? rawId : `voice-${position}`;
+
+        normalized.push({
+          id,
+          position,
+          storage_path: storagePath,
+          mime_type: mimeType,
+          duration_seconds: durationSeconds,
+          label
+        });
+      });
+
+      if (normalized.length > 0) {
+        normalized.sort((a, b) => a.position - b.position);
+        return normalized;
+      }
+
+      const cleanLegacy = (legacyUrl !== null && legacyUrl !== undefined) ? String(legacyUrl).trim() : '';
+      if (cleanLegacy && cleanLegacy !== 'null' && cleanLegacy !== 'undefined') {
+        const cleanMime = (legacyMime !== null && legacyMime !== undefined) ? String(legacyMime).trim() : '';
+        const cleanDur = Number(legacyDuration || 0);
+        return [{
+          id: 'legacy-voice',
+          position: 1,
+          storage_path: cleanLegacy,
+          mime_type: (cleanMime && cleanMime !== 'null' && cleanMime !== 'undefined') ? cleanMime : 'audio/webm',
+          duration_seconds: (Number.isFinite(cleanDur) && cleanDur > 0) ? Math.round(cleanDur) : 0,
+          label: ''
+        }];
+      }
+
+      return [];
+    } catch (err) {
+      console.error('Lỗi chuẩn hóa danh sách nhận xét giọng nói:', err);
+      return [];
+    }
+  };
 })();

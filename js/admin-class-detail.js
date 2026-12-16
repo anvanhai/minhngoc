@@ -1885,17 +1885,9 @@ document.addEventListener('DOMContentLoaded', async function () {
                     // 4. Nhận xét của giáo viên (chữ & danh sách nhiều giọng nói)
                     let feedbackHtml = '';
                     const hasTextComment = s && s.teacher_comment && s.teacher_comment.trim();
-                    const voiceAudios = (s && Array.isArray(s.feedback_audios) && s.feedback_audios.length > 0)
-                      ? s.feedback_audios.filter(a => a && a.storage_path)
-                      : (s && s.teacher_audio_url && s.teacher_audio_url.trim()
-                        ? [{
-                            position: 1,
-                            storage_path: s.teacher_audio_url.trim(),
-                            mime_type: s.teacher_audio_mime || '',
-                            duration_seconds: s.teacher_audio_duration || 0,
-                            label: ''
-                          }]
-                        : []);
+                    const voiceAudios = (s && typeof window.normalizeFeedbackAudiosList === 'function')
+                      ? window.normalizeFeedbackAudiosList(s.feedback_audios, s.teacher_audio_url, s.teacher_audio_mime, s.teacher_audio_duration)
+                      : [];
                     const hasVoiceComment = voiceAudios.length > 0;
 
                     if (hasTextComment || hasVoiceComment) {

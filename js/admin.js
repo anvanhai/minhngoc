@@ -1672,33 +1672,6 @@ window.Admin = (function () {
     // Chạy song song:
     // 1. Danh sách học sinh trong lớp
     // 2. Bài nộp tổng hợp (assignment_submissions)
-  function normalizeFeedbackAudiosList(rawList, legacyUrl, legacyMime, legacyDuration) {
-    if (Array.isArray(rawList) && rawList.length > 0) {
-      return rawList
-        .filter(item => item && item.storage_path && String(item.storage_path).trim())
-        .map((item, idx) => ({
-          id: item.id || `voice-${idx + 1}`,
-          position: Number(item.position || (idx + 1)),
-          storage_path: String(item.storage_path).trim(),
-          mime_type: (item.mime_type && String(item.mime_type).trim()) ? String(item.mime_type).trim() : 'audio/webm',
-          duration_seconds: Math.max(0, Math.round(Number(item.duration_seconds || 0))),
-          label: item.label ? String(item.label).trim() : ''
-        }))
-        .sort((a, b) => a.position - b.position);
-    }
-    if (legacyUrl && String(legacyUrl).trim()) {
-      return [{
-        id: 'legacy-voice',
-        position: 1,
-        storage_path: String(legacyUrl).trim(),
-        mime_type: (legacyMime && String(legacyMime).trim()) ? String(legacyMime).trim() : 'audio/webm',
-        duration_seconds: Math.max(0, Math.round(Number(legacyDuration || 0))),
-        label: ''
-      }];
-    }
-    return [];
-  }
-
     // 3. Chi tiết bài nộp ghi âm kèm các bản ghi con takes và danh sách nhận xét giọng nói
     const [studentsRes, subsRes, recsRes] = await Promise.all([
       db.from('enrollments')
@@ -1775,7 +1748,7 @@ window.Admin = (function () {
           finalSub.teacher_audio_mime = recSub.teacher_audio_mime || finalSub.teacher_audio_mime || 'audio/webm';
           finalSub.teacher_audio_duration = recSub.teacher_audio_duration || finalSub.teacher_audio_duration || 0;
           finalSub.completed_at = finalSub.completed_at || recSub.created_at;
-          finalSub.feedback_audios = normalizeFeedbackAudiosList(
+          finalSub.feedback_audios = window.normalizeFeedbackAudiosList(
             recSub.feedback_audios,
             finalSub.teacher_audio_url,
             finalSub.teacher_audio_mime,
@@ -1794,7 +1767,7 @@ window.Admin = (function () {
             }];
           }
         } else {
-          finalSub.feedback_audios = normalizeFeedbackAudiosList(
+          finalSub.feedback_audios = window.normalizeFeedbackAudiosList(
             finalSub.feedback_audios,
             finalSub.teacher_audio_url,
             finalSub.teacher_audio_mime,
@@ -1866,26 +1839,33 @@ window.Admin = (function () {
     const list = data || [];
     // Chuẩn hóa danh sách bản ghi con (takes) và danh sách file nhận xét của giáo viên
     list.forEach(rec => {
-      if (rec.recordings && Array.isArray(rec.recordings) && rec.recordings.length > 0) {
-        rec.recordings.sort((a, b) => (a.position || 1) - (b.position || 1));
-      } else if (rec.audio_url) {
-        rec.recordings = [{
-          id: `legacy-${rec.id}`,
-          submission_id: rec.id,
-          position: 1,
-          storage_path: rec.audio_url,
-          mime_type: 'audio/webm',
-          duration_seconds: 0
-        }];
-      } else {
-        rec.recordings = [];
+      if (!rec || typeof rec !== 'object') return;
+      try {
+        if (rec.recordings && Array.isArray(rec.recordings) && rec.recordings.length > 0) {
+          rec.recordings.sort((a, b) => (Number(a && a.position) || 1) - (Number(b && b.position) || 1));
+        } else if (rec.audio_url) {
+          rec.recordings = [{
+            id: `legacy-${rec.id}`,
+            submission_id: rec.id,
+            position: 1,
+            storage_path: rec.audio_url,
+            mime_type: 'audio/webm',
+            duration_seconds: 0
+          }];
+        } else {
+          rec.recordings = [];
+        }
+        rec.feedback_audios = window.normalizeFeedbackAudiosList(
+          rec.feedback_audios,
+          rec.teacher_audio_url,
+          rec.teacher_audio_mime,
+          rec.teacher_audio_duration
+        );
+      } catch (rowErr) {
+        console.error('Lỗi chuẩn hóa bản ghi bài nộp:', rec && rec.id, rowErr);
+        rec.recordings = Array.isArray(rec.recordings) ? rec.recordings : [];
+        rec.feedback_audios = [];
       }
-      rec.feedback_audios = normalizeFeedbackAudiosList(
-        rec.feedback_audios,
-        rec.teacher_audio_url,
-        rec.teacher_audio_mime,
-        rec.teacher_audio_duration
-      );
     });
 
     return list;
@@ -3244,6 +3224,7 @@ window.Admin = (function () {
     deleteRecordingTake,
     uploadTeacherVoiceFeedback,
     deleteTeacherVoiceFeedbackFiles,
+    normalizeFeedbackAudiosList: window.normalizeFeedbackAudiosList,
     // Cấu thành bài học nâng cao
     getLessonFullComposition,
     reorderLessonVocabularies,

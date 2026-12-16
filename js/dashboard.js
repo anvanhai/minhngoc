@@ -760,11 +760,9 @@ document.addEventListener('DOMContentLoaded', async function () {
                   ${a.lesson ? `<span>📖 Bài ${a.lesson.order_index}: ${esc(a.lesson.title_zh)}</span>` : ''}
                 </div>
                 ${(() => {
-                  const cardVoiceList = (sub && Array.isArray(sub.feedback_audios) && sub.feedback_audios.length > 0)
-                    ? sub.feedback_audios.filter(x => x && x.storage_path && String(x.storage_path).trim())
-                    : (sub && sub.teacher_audio_url && String(sub.teacher_audio_url).trim()
-                      ? [{ storage_path: String(sub.teacher_audio_url).trim() }]
-                      : []);
+                  const cardVoiceList = (sub && typeof window.normalizeFeedbackAudiosList === 'function')
+                    ? window.normalizeFeedbackAudiosList(sub.feedback_audios, sub.teacher_audio_url, sub.teacher_audio_mime, sub.teacher_audio_duration)
+                    : [];
                   const hasCardComment = Boolean(sub && sub.teacher_comment && String(sub.teacher_comment).trim());
                   if (!hasCardComment && cardVoiceList.length === 0) return '';
                   const singleLineComment = hasCardComment
@@ -1435,18 +1433,9 @@ document.addEventListener('DOMContentLoaded', async function () {
 
       // Trạng thái bài nộp trước đó (nếu đã nộp hoặc đã chấm)
       const sub = assign.submission;
-      const teacherVoiceAudios = (sub && Array.isArray(sub.feedback_audios) && sub.feedback_audios.length > 0)
-        ? sub.feedback_audios.filter(a => a && a.storage_path && String(a.storage_path).trim())
-        : (sub && sub.teacher_audio_url && String(sub.teacher_audio_url).trim()
-          ? [{
-              id: 'legacy-voice',
-              position: 1,
-              storage_path: String(sub.teacher_audio_url).trim(),
-              mime_type: sub.teacher_audio_mime || '',
-              duration_seconds: Number(sub.teacher_audio_duration || 0),
-              label: ''
-            }]
-          : []);
+      const teacherVoiceAudios = (sub && typeof window.normalizeFeedbackAudiosList === 'function')
+        ? window.normalizeFeedbackAudiosList(sub.feedback_audios, sub.teacher_audio_url, sub.teacher_audio_mime, sub.teacher_audio_duration)
+        : [];
       if (sub && (sub.audio_url || sub.status === 'graded' || teacherVoiceAudios.length > 0 || sub.teacher_comment)) {
         speakingPrevSubmissionInfo.style.display = 'block';
         const isGraded = (sub.status === 'graded');

@@ -791,6 +791,8 @@ window.StudentCustomAssignment = (function () {
         const playerHost = bodyHost.querySelector('#ca-dict-player-host');
         if (!playerHost) return;
 
+        let prepareAndRenderPlayer = null;
+
         const renderAudioErrorBox = (customMsg) => {
           const msg = customMsg || 'Không tải được âm thanh. Bấm Thử lại, nếu vẫn lỗi hãy báo giáo viên.';
           playerHost.innerHTML = `
@@ -813,7 +815,11 @@ window.StudentCustomAssignment = (function () {
                 st.signedUrlExpiresAt = 0;
                 st.pendingSeekTime = resumeAt;
               }
-              void prepareAndRenderPlayer({ forceRefresh: true, resumeTime: resumeAt });
+              if (typeof prepareAndRenderPlayer === 'function') {
+                void prepareAndRenderPlayer({ forceRefresh: true, resumeTime: resumeAt });
+              } else {
+                renderFrame();
+              }
             });
           }
         };
@@ -1584,7 +1590,7 @@ window.StudentCustomAssignment = (function () {
             }
           };
 
-          const prepareAndRenderPlayer = async ({ forceRefresh = false, resumeTime = null, resumePlaying = false } = {}) => {
+          prepareAndRenderPlayer = async ({ forceRefresh = false, resumeTime = null, resumePlaying = false } = {}) => {
             if (!shared.safeStr(qp.audio_path, '')) {
               dState.errorMsg = 'Không có quyền nghe file này, hãy báo giáo viên';
               renderPlayerDom();
