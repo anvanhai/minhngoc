@@ -3150,6 +3150,82 @@ window.Admin = (function () {
     return data.signedUrl;
   }
 
+  // ===========================================================================
+  // AI GỢI Ý CHẤM CÂU DỊCH (CÁCH B) & DUYỆT ĐIỂM CÂU DỊCH BÀI ÔN CUỐI BÀI
+  // ===========================================================================
+  async function aiReviewTranslations({ sourceScope, items }) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối.');
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('Không có câu dịch nào cần AI rà soát.');
+    }
+
+    const { data: sessData, error: sessErr } = await db.auth.getSession();
+    const token = sessData && sessData.session && sessData.session.access_token;
+    if (sessErr || !token) {
+      throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng tải lại trang và đăng nhập lại.');
+    }
+
+    let res;
+    try {
+      res = await fetch('/api/ai-grade-translation', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          source_scope: sourceScope,
+          items
+        })
+      });
+    } catch (_) {
+      throw new Error('Không kết nối được máy chủ AI (/api/ai-grade-translation). Kiểm tra mạng hoặc đảm bảo trang đang chạy trên Vercel.');
+    }
+
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = null;
+    }
+
+    if (!res.ok) {
+      if (res.status === 404) {
+        throw new Error('Endpoint AI (/api/ai-grade-translation) chưa sẵn sàng. Hãy triển khai lên Vercel kèm biến môi trường GEMINI_API_KEY.');
+      }
+      const msg = (data && typeof data.error === 'string' && data.error.trim())
+        ? data.error.trim()
+        : `Dịch vụ AI tạm thời không phản hồi (mã ${res.status}). Vui lòng thử lại.`;
+      throw new Error(msg);
+    }
+
+    return data;
+  }
+
+  async function adminGetStudentLessonReviewDetail(studentId, lessonId) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối.');
+    const { data, error } = await db.rpc('admin_get_student_lesson_review_detail', {
+      p_student_id: studentId,
+      p_lesson_id: lessonId
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function adminGradeLessonReviewAnswers(studentId, lessonId, grades) {
+    const db = getDb();
+    if (!db) throw new Error('Database chưa kết nối.');
+    const { data, error } = await db.rpc('admin_grade_lesson_review_answers', {
+      p_student_id: studentId,
+      p_lesson_id: lessonId,
+      p_grades: Array.isArray(grades) ? grades : []
+    });
+    if (error) throw error;
+    return data;
+  }
+
   return {
     // Giáo trình
     getCurriculums,
@@ -3258,6 +3334,10 @@ window.Admin = (function () {
     uploadLessonReviewAudio,
     deleteLessonReviewAudio,
     getLessonReviewAudioUrl,
+    // AI gợi ý chấm câu dịch & duyệt điểm bài ôn
+    aiReviewTranslations,
+    adminGetStudentLessonReviewDetail,
+    adminGradeLessonReviewAnswers,
     // Tự học (Flashcard lớp)
     getClassSelfStudyDecks,
     upsertSelfStudyDeck,

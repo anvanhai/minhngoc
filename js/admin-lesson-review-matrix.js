@@ -831,13 +831,352 @@ window.AdminLessonReviewMatrix = (function () {
       </div>
     `;
 
+    const translationReviewSlotHtml = (lesson.has_lesson_review && cell.review_done)
+      ? `
+        <div class="lrm-detail-section" id="lrm-trans-review-section">
+          <div class="lrm-detail-section-head">
+            <span>🌐 Câu dịch trong bài ôn &amp; AI rà soát (Cách B)</span>
+          </div>
+          <div id="lrm-trans-review-body" class="lrm-detail-note">⏳ Đang tải các câu dịch học viên đã làm...</div>
+        </div>
+      `
+      : '';
+
     bodyEl.innerHTML = `
       ${cell.is_behind_cell ? '<div class="lrm-detail-status-row"><span class="lrm-chip-behind">⚠️ Chậm tiến độ bài ôn của lớp</span></div>' : ''}
       ${reviewBlockHtml}
+      ${translationReviewSlotHtml}
       ${quizBlockHtml}
     `;
 
     modal.classList.add('active');
+
+    if (lesson.has_lesson_review && cell.review_done) {
+      void loadLessonReviewTranslationsPanel(student.student_id, lesson.id);
+    }
+  }
+
+  async function loadLessonReviewTranslationsPanel(studentId, lessonId) {
+    const host = el('lrm-trans-review-body');
+    if (!host) return;
+    if (!window.Admin || typeof window.Admin.adminGetStudentLessonReviewDetail !== 'function') {
+      host.textContent = 'Chức năng xem chi tiết câu dịch bài ôn chưa được nạp.';
+      return;
+    }
+
+    host.textContent = '⏳ Đang tải các câu dịch học viên đã làm...';
+    try {
+      const detail = await window.Admin.adminGetStudentLessonReviewDetail(studentId, lessonId);
+      if (!detail || !detail.has_submission) {
+        host.textContent = 'Học viên chưa có dữ liệu câu trả lời cho bài ôn này.';
+        return;
+      }
+
+      const allItems = Array.isArray(detail.items) ? detail.items : [];
+      const transItems = allItems.filter(it => it && it.question_type === 'translation');
+      if (transItems.length === 0) {
+        host.textContent = 'Bài ôn này không có câu hỏi dịch nghĩa nào.';
+        return;
+      }
+
+      const answeredTrans = transItems.filter(it => {
+        const resp = (it.student_response && typeof it.student_response === 'object') ? it.student_response : {};
+        return typeof resp.text === 'string' && resp.text.trim().length > 0;
+      });
+      const targetAiItems = answeredTrans.filter(it => !it.is_correct || Number(it.xp_earned || 0) < Number(it.reward_xp || 5));
+      const aiItemsToReview = targetAiItems.length > 0 ? targetAiItems : answeredTrans;
+
+      host.innerHTML = `
+        ${aiItemsToReview.length > 0 ? `
+          <div class="ai-review-toolbar" style="margin-bottom: 10px;">
+            <div class="ai-review-toolbar-info">
+              <strong>🤖 AI rà soát câu dịch bài ôn (${aiItemsToReview.length} câu)</strong>
+              <span class="ai-review-toolbar-sub">AI chấm gợi ý để giáo viên kiểm tra và bấm Lưu duyệt điểm.</span>
+            </div>
+            <div class="ai-review-toolbar-actions">
+              <button type="button" id="btn-lrm-ai-review" class="btn btn-outline btn-sm ai-review-trigger-btn">
+                🤖 AI rà soát câu dịch
+              </button>
+              <button type="button" id="btn-lrm-ai-apply-all" class="btn btn-primary btn-sm ai-review-apply-all-btn" style="display: none;">
+                ✨ Áp dụng tất cả
+              </button>
+            </div>
+          </div>
+          <div id="lrm-ai-status" class="ai-review-status" aria-live="polite" style="display: none;"></div>
+        ` : ''}
+
+        <div id="lrm-trans-save-alert" class="alert" style="margin-bottom: 8px;"></div>
+
+        <div class="lrm-trans-list">
+          ${transItems.map(it => {
+            const resp = (it.student_response && typeof it.student_response === 'object') ? it.student_response : {};
+            const ans = (it.answer_payload && typeof it.answer_payload === 'object') ? it.answer_payload : {};
+            const stText = (typeof resp.text === 'string' && resp.text.trim()) ? resp.text.trim() : 'Chưa trả lời';
+            const accList = Array.isArray(ans.accepted_answers) ? ans.accepted_answers.filter(Boolean) : [];
+            const maxXp = Math.max(0, Number(it.reward_xp || 5));
+            const curXp = Math.max(0, Math.min(maxXp, Number(it.xp_earned || 0)));
+            const curFb = cleanStr(it.teacher_feedback, '');
+            const statusPill = it.is_correct
+              ? `<span class="import-badge-pill is-highlight">✅ ${curXp}/${maxXp} XP</span>`
+              : (curXp > 0
+                ? `<span class="import-badge-pill is-warn">🌓 ${curXp}/${maxXp} XP</span>`
+                : `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ ${curXp}/${maxXp} XP</span>`);
+            return `
+              <div class="lrm-trans-card" data-lrm-qid="${escHtml(it.question_id)}" data-max-xp="${maxXp}">
+                <div class="lrm-trans-card-head">
+                  <strong>Câu ${Number(it.question_order || 1)} · Dịch nghĩa</strong>
+                  ${statusPill}
+                </div>
+                <div class="lrm-trans-prompt">${escHtml(cleanStr(it.prompt_text, ''))}</div>
+                <div class="lrm-trans-row"><span>Học viên dịch:</span> <strong class="tn-prewrap">${escHtml(stText)}</strong></div>
+                ${accList.length > 0 ? `<div class="lrm-trans-row is-expected"><span>Đáp án chuẩn:</span> <span class="tn-prewrap">${escHtml(accList.join(' / '))}</span></div>` : ''}
+                <div class="ai-suggest-slot" data-lrm-ai-qid="${escHtml(it.question_id)}"></div>
+                <div class="lrm-trans-grade-inputs">
+                  <label class="lrm-trans-xp-field">
+                    <span>Điểm XP (0–${maxXp}):</span>
+                    <input type="number" min="0" max="${maxXp}" step="1" class="form-control lrm-trans-xp-inp" value="${curXp}">
+                  </label>
+                  <label class="lrm-trans-fb-field">
+                    <span>Ghi chú sửa lỗi (tùy chọn):</span>
+                    <input type="text" maxlength="300" class="form-control lrm-trans-fb-inp" value="${escHtml(curFb)}" placeholder="VD: Đúng ý chính, chỉ nhầm lượng từ...">
+                  </label>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="lrm-trans-footer">
+          <button type="button" id="btn-lrm-save-trans-grades" class="btn btn-primary" style="min-height: 44px;">
+            💾 Lưu điểm duyệt bài ôn
+          </button>
+        </div>
+      `;
+
+      const aiBtn = el('btn-lrm-ai-review');
+      const applyAllBtn = el('btn-lrm-ai-apply-all');
+      const statusBox = el('lrm-ai-status');
+      const saveBtn = el('btn-lrm-save-trans-grades');
+      const saveAlert = el('lrm-trans-save-alert');
+      let latestMap = new Map();
+
+      function getVerdictMetaLrm(verdict) {
+        if (verdict === 'exact_meaning') return { cls: 'is-exact', label: '✅ Đúng nghĩa tương đương' };
+        if (verdict === 'nearly_correct') return { cls: 'is-nearly', label: '🌓 Gần đúng (sai nhẹ)' };
+        if (verdict === 'partial') return { cls: 'is-partial', label: '🟡 Đúng một phần' };
+        return { cls: 'is-wrong', label: '❌ Chưa đạt' };
+      }
+
+      function applyLrmSuggestion(qid, sug) {
+        const card = host.querySelector(`.lrm-trans-card[data-lrm-qid="${qid}"]`);
+        if (!card || !sug) return false;
+        const xpInp = card.querySelector('.lrm-trans-xp-inp');
+        const fbInp = card.querySelector('.lrm-trans-fb-inp');
+        if (xpInp && Number.isFinite(Number(sug.suggested_points))) {
+          xpInp.value = String(Math.round(Number(sug.suggested_points)));
+        }
+        if (fbInp && sug.reason_vi && !String(fbInp.value || '').trim()) {
+          fbInp.value = sug.reason_vi;
+        }
+        const sugCard = card.querySelector('.ai-suggest-card');
+        if (sugCard) sugCard.classList.add('is-applied');
+        return true;
+      }
+
+      async function runLrmAiReview() {
+        if (!aiBtn || aiItemsToReview.length === 0) return;
+        const origTxt = aiBtn.textContent;
+        aiBtn.disabled = true;
+        aiBtn.textContent = '⏳ AI đang rà soát...';
+        if (statusBox) {
+          statusBox.style.display = 'block';
+          statusBox.className = 'ai-review-status is-loading';
+          statusBox.textContent = `⏳ Đang phân tích ${aiItemsToReview.length} câu dịch bài ôn...`;
+        }
+        try {
+          const payloadItems = aiItemsToReview.map(it => {
+            const qp = (it.question_payload && typeof it.question_payload === 'object') ? it.question_payload : {};
+            const ans = (it.answer_payload && typeof it.answer_payload === 'object') ? it.answer_payload : {};
+            const resp = (it.student_response && typeof it.student_response === 'object') ? it.student_response : {};
+            return {
+              question_id: it.question_id,
+              prompt_text: cleanStr(it.prompt_text, ''),
+              direction: qp.direction || 'vi_to_zh',
+              accepted_answers: Array.isArray(ans.accepted_answers) ? ans.accepted_answers : [],
+              student_answer: typeof resp.text === 'string' ? resp.text : '',
+              max_points: Math.max(1, Number(it.reward_xp || 5))
+            };
+          });
+
+          const res = await window.Admin.aiReviewTranslations({
+            sourceScope: 'lesson_review',
+            items: payloadItems
+          });
+
+          latestMap = new Map();
+          const results = Array.isArray(res && res.results) ? res.results : [];
+          results.forEach(sug => {
+            if (!sug || !sug.question_id) return;
+            latestMap.set(sug.question_id, sug);
+            const slot = host.querySelector(`.ai-suggest-slot[data-lrm-ai-qid="${sug.question_id}"]`);
+            if (!slot) return;
+            const vm = getVerdictMetaLrm(sug.verdict);
+            slot.textContent = '';
+
+            const box = document.createElement('div');
+            box.className = `ai-suggest-card ${vm.cls}`;
+
+            const head = document.createElement('div');
+            head.className = 'ai-suggest-head';
+
+            const pill = document.createElement('span');
+            pill.className = `ai-verdict-pill ${vm.cls}`;
+            pill.textContent = vm.label;
+            head.appendChild(pill);
+
+            const pts = document.createElement('strong');
+            pts.className = 'ai-suggest-pts';
+            pts.textContent = `Gợi ý: ${sug.suggested_points}/${sug.max_points} XP`;
+            head.appendChild(pts);
+
+            if (sug.from_cache) {
+              const cp = document.createElement('span');
+              cp.className = 'ai-cache-pill';
+              cp.textContent = '⚡ Từ bộ nhớ đệm (0 token)';
+              head.appendChild(cp);
+            }
+            box.appendChild(head);
+
+            const rDiv = document.createElement('div');
+            rDiv.className = 'ai-suggest-reason';
+            rDiv.textContent = `🤖 ${sug.reason_vi || 'Cần giáo viên kiểm tra thêm.'}`;
+            box.appendChild(rDiv);
+
+            const act = document.createElement('div');
+            act.className = 'ai-suggest-actions';
+            const btnApply = document.createElement('button');
+            btnApply.type = 'button';
+            btnApply.className = 'btn btn-outline btn-sm ai-suggest-apply-btn';
+            btnApply.textContent = '✅ Áp dụng gợi ý';
+            btnApply.addEventListener('click', () => {
+              if (applyLrmSuggestion(sug.question_id, sug)) {
+                btnApply.textContent = '✓ Đã điền (bấm Lưu bên dưới)';
+              }
+            });
+            act.appendChild(btnApply);
+            box.appendChild(act);
+            slot.appendChild(box);
+          });
+
+          const stats = (res && res.stats) || {};
+          if (statusBox) {
+            statusBox.style.display = 'block';
+            statusBox.className = 'ai-review-status is-success';
+            statusBox.textContent = `✅ AI đã gợi ý ${results.length} câu (${Number(stats.cache_hits || 0)} từ bộ nhớ đệm · ${Number(stats.ai_called || 0)} gọi AI). Hãy bấm Áp dụng và Lưu duyệt điểm.`;
+          }
+          if (applyAllBtn && results.length > 0) applyAllBtn.style.display = 'inline-flex';
+        } catch (aiErr) {
+          console.error('Lỗi AI rà soát câu dịch bài ôn:', aiErr);
+          if (statusBox) {
+            statusBox.style.display = 'block';
+            statusBox.className = 'ai-review-status is-error';
+            statusBox.textContent = '';
+            const sp = document.createElement('span');
+            sp.textContent = `❌ ${aiErr && aiErr.message ? aiErr.message : 'Không gọi được AI lúc này.'}`;
+            statusBox.appendChild(sp);
+            const rt = document.createElement('button');
+            rt.type = 'button';
+            rt.className = 'btn btn-outline btn-sm';
+            rt.style.marginLeft = '8px';
+            rt.textContent = '🔄 Thử lại';
+            rt.addEventListener('click', runLrmAiReview);
+            statusBox.appendChild(rt);
+          }
+        } finally {
+          aiBtn.disabled = false;
+          aiBtn.textContent = origTxt;
+        }
+      }
+
+      if (aiBtn) aiBtn.addEventListener('click', runLrmAiReview);
+      if (applyAllBtn) {
+        applyAllBtn.addEventListener('click', () => {
+          let cnt = 0;
+          latestMap.forEach((sug, qid) => {
+            if (applyLrmSuggestion(qid, sug)) cnt += 1;
+          });
+          if (statusBox && cnt > 0) {
+            statusBox.style.display = 'block';
+            statusBox.className = 'ai-review-status is-success';
+            statusBox.textContent = `✨ Đã điền gợi ý cho ${cnt} câu. Bấm "💾 Lưu điểm duyệt bài ôn" để chốt.`;
+          }
+        });
+      }
+
+      if (saveBtn) {
+        saveBtn.addEventListener('click', async () => {
+          const grades = [];
+          host.querySelectorAll('.lrm-trans-card').forEach(card => {
+            const qid = card.getAttribute('data-lrm-qid');
+            const maxXp = Math.max(0, Number(card.getAttribute('data-max-xp') || 5));
+            const xpInp = card.querySelector('.lrm-trans-xp-inp');
+            const fbInp = card.querySelector('.lrm-trans-fb-inp');
+            const valXp = Math.max(0, Math.min(maxXp, Math.round(Number(xpInp ? xpInp.value : 0) || 0)));
+            grades.push({
+              question_id: qid,
+              xp_earned: valXp,
+              is_correct: maxXp > 0 ? (valXp >= maxXp) : false,
+              teacher_feedback: fbInp ? String(fbInp.value || '').trim() : ''
+            });
+          });
+
+          const origHtml = saveBtn.textContent;
+          saveBtn.disabled = true;
+          saveBtn.textContent = '⏳ Đang lưu điểm...';
+          try {
+            const res = await window.Admin.adminGradeLessonReviewAnswers(studentId, lessonId, grades);
+            if (saveAlert) {
+              saveAlert.className = 'alert alert-success show';
+              const xpTxt = (res && Number(res.xp_delta || 0) > 0) ? ` (+${Number(res.xp_delta)} XP cho học viên)` : '';
+              saveAlert.textContent = `✅ Đã duyệt điểm bài ôn: ${Number((res && res.best_score_percent) || 0)}%${xpTxt}.`;
+            }
+            if (currentClassId) {
+              await load(currentClassId);
+            }
+          } catch (saveErr) {
+            console.error('Lỗi lưu điểm duyệt bài ôn:', saveErr);
+            if (saveAlert) {
+              saveAlert.className = 'alert alert-danger show';
+              saveAlert.textContent = `❌ Chưa lưu được điểm duyệt bài ôn: ${saveErr && saveErr.message ? saveErr.message : 'Vui lòng thử lại.'}`;
+            }
+          } finally {
+            saveBtn.disabled = false;
+            saveBtn.textContent = origHtml;
+          }
+        });
+      }
+    } catch (err) {
+      console.error('Lỗi tải chi tiết câu dịch bài ôn:', err);
+      const code = String((err && err.code) || '');
+      const msg = String((err && err.message) || '');
+      host.textContent = '';
+      const span = document.createElement('span');
+      if (code === 'PGRST202' || msg.includes('admin_get_student_lesson_review_detail')) {
+        span.textContent = '⚠️ Cần chạy file supabase/53_ai_translation_review_and_cache.sql trên Supabase SQL Editor để xem và duyệt câu dịch của bài ôn.';
+      } else {
+        span.textContent = '⚠️ Không tải được chi tiết câu dịch bài ôn.';
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn btn-outline btn-sm';
+        retryBtn.style.marginLeft = '8px';
+        retryBtn.textContent = '🔄 Thử lại';
+        retryBtn.addEventListener('click', () => void loadLessonReviewTranslationsPanel(studentId, lessonId));
+        host.appendChild(span);
+        host.appendChild(retryBtn);
+        return;
+      }
+      host.appendChild(span);
+    }
   }
 
   function renderCellInnerHtml(cell, lesson) {

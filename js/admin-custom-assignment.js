@@ -2603,6 +2603,17 @@ window.AdminCustomAssignment = (function () {
 
         const stName = shared.safeStr(st.display_name, 'Học viên');
         const stUser = shared.safeStr(st.username, '');
+        const transItems = items.filter(it => it && it.question_type === 'translation');
+        const answeredTransItems = transItems.filter(it => {
+          const r = (it.response_payload && typeof it.response_payload === 'object') ? it.response_payload : {};
+          return typeof r.text === 'string' && r.text.trim().length > 0;
+        });
+        const needReviewTransItems = answeredTransItems.filter(it => {
+          const maxP = Number.isFinite(Number(it.points)) ? Number(it.points) : 1;
+          const earnedP = Number.isFinite(Number(it.points_earned)) ? Number(it.points_earned) : 0;
+          return Boolean(it.needs_manual_grading) || (!it.is_correct && earnedP < maxP);
+        });
+        const aiTargetItems = needReviewTransItems.length > 0 ? needReviewTransItems : answeredTransItems;
 
         bodyEl.innerHTML = `
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
@@ -2623,6 +2634,24 @@ window.AdminCustomAssignment = (function () {
               </div>
             </div>
           </div>
+
+          ${answeredTransItems.length > 0 ? `
+            <div class="ai-review-toolbar" id="ca-ai-trans-toolbar">
+              <div class="ai-review-toolbar-info">
+                <strong>🤖 Trợ lý AI rà soát câu dịch (Cách B — Gợi ý để giáo viên duyệt)</strong>
+                <span class="ai-review-toolbar-sub">Chỉ rà câu dịch chưa đạt tối đa, gom lô 1 lần gọi + bộ nhớ đệm để tiết kiệm token. AI không tự lưu điểm.</span>
+              </div>
+              <div class="ai-review-toolbar-actions">
+                <button type="button" id="btn-ca-ai-review-trans" class="btn btn-outline btn-sm ai-review-trigger-btn">
+                  🤖 AI rà soát câu dịch (${aiTargetItems.length} câu)
+                </button>
+                <button type="button" id="btn-ca-ai-apply-all" class="btn btn-primary btn-sm ai-review-apply-all-btn" style="display: none;">
+                  ✨ Áp dụng tất cả gợi ý
+                </button>
+              </div>
+            </div>
+            <div id="ca-ai-trans-status" class="ai-review-status" aria-live="polite" style="display: none;"></div>
+          ` : ''}
 
           <div id="ca-manual-grade-alert" class="alert"></div>
 
@@ -2776,6 +2805,192 @@ window.AdminCustomAssignment = (function () {
         const sendNotifChk = el('ca-corr-send-notif');
         if (sendNotifChk) sendNotifChk.addEventListener('change', updateCustomCorrectionsPreview);
         updateCustomCorrectionsPreview();
+
+        // Gắn luồng AI rà soát câu dịch (Cách B: gợi ý điểm + nhận xét để giáo viên duyệt)
+        const aiBtn = el('btn-ca-ai-review-trans');
+        const aiApplyAllBtn = el('btn-ca-ai-apply-all');
+        const aiStatusEl = el('ca-ai-trans-status');
+        let latestAiSuggestions = new Map();
+
+        function getVerdictMeta(verdict) {
+          if (verdict === 'exact_meaning') return { cls: 'is-exact', label: '✅ Đúng nghĩa tương đương' };
+          if (verdict === 'nearly_correct') return { cls: 'is-nearly', label: '🌓 Gần đúng (sai nhẹ)' };
+          if (verdict === 'partial') return { cls: 'is-partial', label: '🟡 Đúng một phần' };
+          return { cls: 'is-wrong', label: '❌ Chưa đạt' };
+        }
+
+        function applySingleAiSuggestion(qid, sug) {
+          if (!qid || !sug) return false;
+          const panel = bodyEl.querySelector(`.ca-manual-grade-panel[data-qid="${qid}"]`);
+          const row = bodyEl.querySelector(`.ca-manual-grade-row[data-qid="${qid}"]`);
+          if (!row) return false;
+          if (panel && panel.hidden) {
+            panel.hidden = false;
+            const toggleBtn = bodyEl.querySelector(`.btn-ca-toggle-edit[data-qid="${qid}"]`);
+            if (toggleBtn) {
+              toggleBtn.setAttribute('aria-expanded', 'true');
+              toggleBtn.textContent = '▲ Ẩn khung sửa';
+            }
+          }
+          const ptsInp = row.querySelector('.ca-manual-pts');
+          const fbInp = row.querySelector('.ca-manual-fb');
+          if (ptsInp && Number.isFinite(Number(sug.suggested_points))) {
+            ptsInp.value = String(sug.suggested_points);
+            ptsInp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          if (fbInp && sug.reason_vi) {
+            const curFb = String(fbInp.value || '').trim();
+            if (!curFb || curFb.startsWith('[Gợi ý AI] ')) {
+              fbInp.value = sug.reason_vi;
+              fbInp.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }
+          const cardEl = bodyEl.querySelector(`.ai-suggest-slot[data-ai-qid="${qid}"] .ai-suggest-card`);
+          if (cardEl) cardEl.classList.add('is-applied');
+          return true;
+        }
+
+        function renderAiSuggestionIntoSlot(qid, sug) {
+          const slot = bodyEl.querySelector(`.ai-suggest-slot[data-ai-qid="${qid}"]`);
+          if (!slot || !sug) return;
+          const vMeta = getVerdictMeta(sug.verdict);
+          slot.textContent = '';
+
+          const card = document.createElement('div');
+          card.className = `ai-suggest-card ${vMeta.cls}`;
+
+          const head = document.createElement('div');
+          head.className = 'ai-suggest-head';
+
+          const badge = document.createElement('span');
+          badge.className = `ai-verdict-pill ${vMeta.cls}`;
+          badge.textContent = vMeta.label;
+          head.appendChild(badge);
+
+          const ptsTag = document.createElement('strong');
+          ptsTag.className = 'ai-suggest-pts';
+          ptsTag.textContent = `Gợi ý: ${sug.suggested_points}/${sug.max_points}đ`;
+          head.appendChild(ptsTag);
+
+          if (sug.from_cache) {
+            const cachePill = document.createElement('span');
+            cachePill.className = 'ai-cache-pill';
+            cachePill.textContent = '⚡ Từ bộ nhớ đệm (0 token)';
+            head.appendChild(cachePill);
+          }
+
+          card.appendChild(head);
+
+          const reasonEl = document.createElement('div');
+          reasonEl.className = 'ai-suggest-reason';
+          reasonEl.textContent = `🤖 ${sug.reason_vi || 'Cần giáo viên kiểm tra thêm.'}`;
+          card.appendChild(reasonEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'ai-suggest-actions';
+
+          const applyBtn = document.createElement('button');
+          applyBtn.type = 'button';
+          applyBtn.className = 'btn btn-outline btn-sm ai-suggest-apply-btn';
+          applyBtn.textContent = '✅ Áp dụng gợi ý vào ô chấm';
+          applyBtn.addEventListener('click', () => {
+            if (applySingleAiSuggestion(qid, sug)) {
+              applyBtn.textContent = '✓ Đã điền (nhớ bấm Lưu bên dưới)';
+            }
+          });
+          actions.appendChild(applyBtn);
+          card.appendChild(actions);
+
+          slot.appendChild(card);
+        }
+
+        async function runCustomAiTranslationReview() {
+          if (!aiBtn || aiTargetItems.length === 0) return;
+          const origTxt = aiBtn.textContent;
+          aiBtn.disabled = true;
+          aiBtn.textContent = '⏳ AI đang rà soát câu dịch...';
+          if (aiStatusEl) {
+            aiStatusEl.style.display = 'block';
+            aiStatusEl.className = 'ai-review-status is-loading';
+            aiStatusEl.textContent = `⏳ Đang phân tích ${aiTargetItems.length} câu dịch...`;
+          }
+
+          try {
+            const payloadItems = aiTargetItems.map(it => {
+              const qp = (it.question_payload && typeof it.question_payload === 'object') ? it.question_payload : {};
+              const ans = (it.answer_payload && typeof it.answer_payload === 'object') ? it.answer_payload : {};
+              const resp = (it.response_payload && typeof it.response_payload === 'object') ? it.response_payload : {};
+              return {
+                question_id: it.question_id,
+                prompt_text: shared.safeStr(it.prompt_text, ''),
+                direction: qp.direction || 'vi_to_zh',
+                accepted_answers: Array.isArray(ans.accepted_answers) ? ans.accepted_answers : [],
+                student_answer: typeof resp.text === 'string' ? resp.text : '',
+                max_points: Number.isFinite(Number(it.points)) ? Number(it.points) : 1
+              };
+            });
+
+            const res = await window.Admin.aiReviewTranslations({
+              sourceScope: 'custom_assignment',
+              items: payloadItems
+            });
+
+            latestAiSuggestions = new Map();
+            const results = Array.isArray(res && res.results) ? res.results : [];
+            results.forEach(sug => {
+              if (!sug || !sug.question_id) return;
+              latestAiSuggestions.set(sug.question_id, sug);
+              renderAiSuggestionIntoSlot(sug.question_id, sug);
+            });
+
+            const stats = (res && res.stats) || {};
+            if (aiStatusEl) {
+              aiStatusEl.style.display = 'block';
+              aiStatusEl.className = 'ai-review-status is-success';
+              aiStatusEl.textContent = `✅ Đã có gợi ý AI cho ${results.length} câu (${Number(stats.cache_hits || 0)} từ bộ nhớ đệm · ${Number(stats.ai_called || 0)} gọi AI). Xem từng câu rồi bấm Áp dụng và Lưu để xác nhận.`;
+            }
+            if (aiApplyAllBtn && results.length > 0) {
+              aiApplyAllBtn.style.display = 'inline-flex';
+            }
+          } catch (aiErr) {
+            console.error('Lỗi AI rà soát câu dịch (bài tự soạn):', aiErr);
+            if (aiStatusEl) {
+              aiStatusEl.style.display = 'block';
+              aiStatusEl.className = 'ai-review-status is-error';
+              aiStatusEl.textContent = '';
+              const msgSpan = document.createElement('span');
+              msgSpan.textContent = `❌ ${aiErr && aiErr.message ? aiErr.message : 'Không gọi được AI lúc này.'}`;
+              aiStatusEl.appendChild(msgSpan);
+              const retryBtn = document.createElement('button');
+              retryBtn.type = 'button';
+              retryBtn.className = 'btn btn-outline btn-sm';
+              retryBtn.style.marginLeft = '8px';
+              retryBtn.textContent = '🔄 Thử lại';
+              retryBtn.addEventListener('click', runCustomAiTranslationReview);
+              aiStatusEl.appendChild(retryBtn);
+            }
+          } finally {
+            aiBtn.disabled = false;
+            aiBtn.textContent = origTxt;
+          }
+        }
+
+        if (aiBtn) {
+          aiBtn.addEventListener('click', runCustomAiTranslationReview);
+        }
+        if (aiApplyAllBtn) {
+          aiApplyAllBtn.addEventListener('click', () => {
+            let applied = 0;
+            latestAiSuggestions.forEach((sug, qid) => {
+              if (applySingleAiSuggestion(qid, sug)) applied += 1;
+            });
+            if (aiStatusEl && applied > 0) {
+              aiStatusEl.style.display = 'block';
+              aiStatusEl.className = 'ai-review-status is-success';
+              aiStatusEl.textContent = `✨ Đã điền gợi ý AI vào ${applied} câu dịch. Hãy kiểm tra lại rồi bấm "💾 Lưu điểm & ghi chú" ở cuối hộp thoại để chốt điểm.`;
+            }
+          });
+        }
 
         const saveBtn = el('btn-ca-save-manual-grades');
         if (saveBtn) {
@@ -3032,10 +3247,11 @@ window.AdminCustomAssignment = (function () {
             </div>
           ` : ''}
           <div class="ca-manual-grade-panel" data-qid="${shared.escapeHtml(it.question_id)}" ${isDefaultOpen ? '' : 'hidden'}>
+            ${it.question_type === 'translation' ? `<div class="ai-suggest-slot" data-ai-qid="${shared.escapeHtml(it.question_id)}"></div>` : ''}
             <div class="ca-manual-grade-row" data-qid="${shared.escapeHtml(it.question_id)}" data-max-pts="${maxPts}" data-orig-pts="${earnedPts}" data-orig-fb="${shared.escapeHtml(existingFb)}" data-needs-manual="${it.needs_manual_grading ? '1' : '0'}" data-part-label="${shared.escapeHtml(partLabel)}">
               <div>
                 <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Chấm điểm (0–${maxPts}):</label>
-                <input type="number" step="0.5" min="0" max="${maxPts}" class="form-control ca-manual-pts" value="${earnedPts}" style="min-height: 38px; font-size: 14px;">
+                <input type="number" step="0.25" min="0" max="${maxPts}" class="form-control ca-manual-pts" value="${earnedPts}" style="min-height: 38px; font-size: 14px;">
               </div>
               <div>
                 <label style="font-size: 11.5px; font-weight: 700; display: block; margin-bottom: 2px;">Sửa lỗi / ghi chú cho học viên (tùy chọn — Enter để xuống dòng):</label>

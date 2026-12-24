@@ -10862,3 +10862,315 @@ body.stu-modal-open {
 .lr-feedback-card.is-wrong .lr-wo-multi-answers li {
   border-color: var(--border-color);
 }
+
+/* ============================================================================
+   TRỢ LÝ AI RÀ SOÁT CÂU DỊCH (CÁCH B) & DUYỆT CÂU DỊCH BÀI ÔN (.ai-*, .lrm-trans-*)
+   ============================================================================ */
+.ai-review-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1.5px solid #2563eb;
+}
+
+.ai-review-toolbar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.ai-review-toolbar-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.ai-review-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-review-trigger-btn,
+.ai-review-apply-all-btn {
+  min-height: 40px;
+  font-weight: 700;
+}
+
+.ai-review-status {
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ai-review-status.is-loading {
+  background: #dbeafe;
+  color: #1e40af;
+  border: 1px solid #93c5fd;
+}
+
+.ai-review-status.is-success {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.ai-review-status.is-error {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+}
+
+[data-theme="dark"] .ai-review-status.is-loading {
+  background: #1e3a8a;
+  color: #bfdbfe;
+  border-color: #3b82f6;
+}
+
+[data-theme="dark"] .ai-review-status.is-success {
+  background: #14532d;
+  color: #bbf7d0;
+  border-color: #22c55e;
+}
+
+[data-theme="dark"] .ai-review-status.is-error {
+  background: #7f1d1d;
+  color: #fecaca;
+  border-color: #ef4444;
+}
+
+.ai-suggest-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-color);
+}
+
+.ai-suggest-card.is-exact {
+  border-left: 4px solid #16a34a;
+}
+
+.ai-suggest-card.is-nearly {
+  border-left: 4px solid #2563eb;
+}
+
+.ai-suggest-card.is-partial {
+  border-left: 4px solid #d97706;
+}
+
+.ai-suggest-card.is-wrong {
+  border-left: 4px solid #dc2626;
+}
+
+.ai-suggest-card.is-applied {
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22);
+}
+
+.ai-suggest-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.ai-verdict-pill.is-exact {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.ai-verdict-pill.is-nearly {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.ai-verdict-pill.is-partial {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ai-verdict-pill.is-wrong {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+[data-theme="dark"] .ai-verdict-pill.is-exact {
+  background: #14532d;
+  color: #bbf7d0;
+}
+
+[data-theme="dark"] .ai-verdict-pill.is-nearly {
+  background: #1e3a8a;
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .ai-verdict-pill.is-partial {
+  background: #78350f;
+  color: #fde68a;
+}
+
+[data-theme="dark"] .ai-verdict-pill.is-wrong {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.ai-suggest-pts {
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.ai-cache-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+[data-theme="dark"] .ai-cache-pill {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.ai-suggest-reason {
+  font-size: 13px;
+  color: var(--text-main);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ai-suggest-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-suggest-apply-btn {
+  min-height: 36px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Khối duyệt câu dịch trong hộp thoại chi tiết Bài ôn cuối bài */
+.lrm-trans-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lrm-trans-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.lrm-trans-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.lrm-trans-prompt {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.lrm-trans-row {
+  font-size: 12.5px;
+  color: var(--text-main);
+  line-height: 1.45;
+}
+
+.lrm-trans-row > span:first-child {
+  color: var(--text-muted);
+}
+
+.lrm-trans-row.is-expected > span:last-child {
+  color: #166534;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .lrm-trans-row.is-expected > span:last-child {
+  color: #86efac;
+}
+
+.lrm-trans-grade-inputs {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.lrm-trans-xp-field,
+.lrm-trans-fb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.lrm-trans-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+@media (max-width: 600px) {
+  .ai-review-toolbar-actions,
+  .ai-review-trigger-btn,
+  .ai-review-apply-all-btn,
+  .ai-suggest-apply-btn,
+  .lrm-trans-footer .btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .lrm-trans-grade-inputs {
+    grid-template-columns: 1fr;
+  }
+  .lrm-trans-xp-inp,
+  .lrm-trans-fb-inp {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+}
