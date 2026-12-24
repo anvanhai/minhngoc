@@ -1891,7 +1891,12 @@ window.StudentCustomAssignment = (function () {
             sourceScope: 'custom_assignment',
             attemptId: result.attempt.id
           });
-          if (aiRes && Number(aiRes.applied_count || 0) > 0) {
+          if (aiRes && aiRes._ai_error) {
+            result = {
+              ...result,
+              _ai_notice: aiRes._ai_error
+            };
+          } else if (aiRes && Number(aiRes.applied_count || 0) > 0) {
             try {
               const refreshed = await window.Student.getCustomAttemptResult(result.attempt.id);
               if (refreshed && typeof refreshed === 'object') {
@@ -2055,6 +2060,11 @@ window.StudentCustomAssignment = (function () {
           ${resultData.reveal_notice ? `
             <div style="margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--warning-bg); color: var(--warning); font-size: 12.5px;">
               🔒 ${shared.escapeHtml(resultData.reveal_notice)}
+            </div>
+          ` : ''}
+          ${resultData._ai_notice ? `
+            <div style="margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--warning-bg); color: var(--warning); font-size: 12px;">
+              🤖 Chưa tự chấm AI được: ${shared.escapeHtml(resultData._ai_notice)}
             </div>
           ` : ''}
         </div>

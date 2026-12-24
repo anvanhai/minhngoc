@@ -2554,6 +2554,7 @@
                   ? `<span class="lr-xp-badge-lg is-gained">⚡ +${res.xp_awarded} XP mới vừa nhận! (Tổng bài ôn: ${res.xp_awarded_total}/${res.max_lesson_xp} XP)</span>`
                   : `<span class="lr-xp-badge-lg">⚡ Tổng XP bài ôn đã nhận: ${res.xp_awarded_total || 0}/${res.max_lesson_xp || 0} XP · Làm lại miễn phí</span>`)}
             </div>
+            ${res._ai_notice ? `<div style="margin-top: 8px; font-size: 12px; color: var(--warning);">🤖 Chưa tự chấm AI được: ${escapeHtml(res._ai_notice)}</div>` : ''}
             <div style="margin-top: 16px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;">
               <button type="button" class="btn btn-primary lr-btn-retry-all">🔄 Làm lại bài ôn</button>
               <button type="button" class="btn btn-outline lr-btn-reopen-popup">📊 Mở lại bảng điểm</button>
@@ -2838,7 +2839,9 @@
               sourceScope: 'lesson_review',
               lessonId
             });
-            if (aiLrRes && Number(aiLrRes.applied_count || 0) > 0) {
+            if (aiLrRes && aiLrRes._ai_error) {
+              res._ai_notice = aiLrRes._ai_error;
+            } else if (aiLrRes && Number(aiLrRes.applied_count || 0) > 0) {
               const appliedByQid = new Map();
               (Array.isArray(aiLrRes.grades_applied) ? aiLrRes.grades_applied : []).forEach(g => {
                 if (g && g.question_id) appliedByQid.set(g.question_id, g);

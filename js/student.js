@@ -1546,7 +1546,10 @@ window.Student = (function () {
           let errBody = null;
           try { errBody = await res.json(); } catch (_) {}
           console.warn('AI tự chấm câu dịch không phản hồi thành công:', res.status, errBody);
-          return null;
+          const errMsg = (errBody && typeof errBody.error === 'string' && errBody.error.trim())
+            ? errBody.error.trim()
+            : `Dịch vụ AI trả mã ${res.status}.`;
+          return { applied_count: 0, _ai_error: errMsg };
         }
         return await res.json();
       } finally {
@@ -1554,7 +1557,7 @@ window.Student = (function () {
       }
     } catch (err) {
       console.warn('Bỏ qua AI tự chấm câu dịch do lỗi mạng/timeout:', err);
-      return null;
+      return { applied_count: 0, _ai_error: 'Không kết nối được máy chủ AI (hết thời gian chờ hoặc mất mạng).' };
     }
   }
 

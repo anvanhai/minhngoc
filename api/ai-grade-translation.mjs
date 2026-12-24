@@ -9,7 +9,8 @@
 import crypto from 'node:crypto';
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1/interactions';
+const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-helium'];
+const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 const MAX_ITEMS_PER_REQUEST = 25;
 const ALLOWED_SCOPES = new Set(['custom_assignment', 'lesson_review']);
 const ALLOWED_VERDICTS = new Set(['exact_meaning', 'nearly_correct', 'partial', 'incorrect']);
@@ -175,66 +176,78 @@ async function callSupabaseRpc(fetchImpl, supaUrl, anonKey, jwt, rpcName, payloa
   return { ok: res.ok, status: res.status, data };
 }
 
-async function callGeminiInteractions(fetchImpl, apiKey, model, batchItems) {
-  const maxOutTokens = Math.min(1800, Math.max(256, batchItems.length * 80));
-  const payload = {
-    model,
-    store: false,
-    system_instruction: SYSTEM_INSTRUCTION,
-    input: buildBatchPrompt(batchItems),
-    generation_config: {
-      temperature: 0.1,
-      max_output_tokens: maxOutTokens
-    },
-    response_format: buildResponseSchema()
-  };
-
-  const res = await fetchImpl(GEMINI_INTERACTIONS_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey
-    },
-    body: JSON.stringify(payload)
-  });
-
-  let data = null;
+function parseJsonFromRawText(rawText) {
+  if (!rawText) throw new Error('Gemini API trả về nội dung rỗng.');
   try {
-    data = await res.json();
-  } catch (_) {
-    data = null;
-  }
-
-  if (!res.ok) {
-    const rawMsg = (data && data.error && (data.error.message || data.error.status)) || `HTTP ${res.status}`;
-    const err = new Error(`Gemini API lỗi (${res.status}): ${rawMsg}`);
-    err.status = res.status;
-    throw err;
-  }
-
-  const rawText = extractInteractionJsonText(data);
-  if (!rawText) {
-    throw new Error('Gemini API trả về nội dung rỗng.');
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
+    return JSON.parse(rawText);
   } catch (_) {
     const start = rawText.indexOf('{');
     const end = rawText.lastIndexOf('}');
     if (start >= 0 && end > start) {
-      parsed = JSON.parse(rawText.slice(start, end + 1));
-    } else {
-      throw new Error('Không phân tích được JSON từ Gemini API.');
+      return JSON.parse(rawText.slice(start, end + 1));
+    }
+    throw new Error('Không phân tích được JSON từ Gemini API.');
+  }
+}
+
+async function callGeminiInteractions(fetchImpl, apiKey, primaryModel, batchItems) {
+  const maxOutTokens = Math.min(1800, Math.max(256, batchItems.length * 80));
+  const candidates = Array.from(new Set([primaryModel, ...FALLBACK_MODELS].filter(Boolean)));
+  const promptText = buildBatchPrompt(batchItems);
+  let lastErr = null;
+
+  for (const model of candidates) {
+    const payload = {
+      model,
+      store: false,
+      system_instruction: SYSTEM_INSTRUCTION,
+      input: promptText,
+      generation_config: {
+        temperature: 0.1,
+        max_output_tokens: maxOutTokens
+      },
+      response_format: buildResponseSchema()
+    };
+
+    const res = await fetchImpl(GEMINI_INTERACTIONS_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(payload)
+    });
+
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = null;
+    }
+
+    if (res.ok) {
+      const rawText = extractInteractionJsonText(data);
+      const parsed = parseJsonFromRawText(rawText);
+      const items = Array.isArray(parsed && parsed.items) ? parsed.items : [];
+      return {
+        items,
+        modelUsed: model,
+        usage: (data && data.usage) || null
+      };
+    }
+
+    const rawMsg = (data && data.error && (data.error.message || data.error.status)) || `HTTP ${res.status}`;
+    const err = new Error(`Gemini API lỗi (${res.status}, model ${model}): ${rawMsg}`);
+    err.status = res.status;
+    lastErr = err;
+
+    // Nếu 401/403/429 (sai key hoặc hết quota) thì dừng luôn không thử model khác
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      throw err;
     }
   }
 
-  const items = Array.isArray(parsed && parsed.items) ? parsed.items : [];
-  return {
-    items,
-    usage: (data && data.usage) || null
-  };
+  throw (lastErr || new Error('Không gọi được Gemini API.'));
 }
 
 export async function handleGradeRequest(request, deps = {}) {
@@ -380,10 +393,12 @@ export async function handleGradeRequest(request, deps = {}) {
     }
 
     let usage = null;
+    let modelUsed = model;
     if (toCallGemini.length > 0) {
       try {
         const aiRes = await callGeminiInteractions(fetchImpl, geminiKey, model, toCallGemini);
         usage = aiRes.usage;
+        if (aiRes.modelUsed) modelUsed = aiRes.modelUsed;
         const byOneBasedIndex = new Map();
         aiRes.items.forEach(entry => {
           if (!entry || typeof entry !== 'object') return;
@@ -412,7 +427,13 @@ export async function handleGradeRequest(request, deps = {}) {
         });
       } catch (aiErr) {
         console.error('Lỗi Gemini tự chấm câu dịch học viên:', aiErr);
-        return jsonResponse({ error: 'AI tạm thời bận, điểm tạm giữ theo so khớp cơ bản.' }, 502);
+        const st = Number(aiErr && aiErr.status) || 502;
+        const msg = st === 429
+          ? 'API AI đang tạm chạm giới hạn tần suất (429). Vui lòng thử lại sau 30 giây.'
+          : (st === 401 || st === 403
+            ? 'Khóa GEMINI_API_KEY trên Vercel không hợp lệ hoặc bị từ chối quyền.'
+            : `AI tạm thời không phản hồi (${st}). Điểm tạm giữ theo so khớp cơ bản.`);
+        return jsonResponse({ error: msg }, st === 429 ? 429 : 502);
       }
     }
 
@@ -430,18 +451,21 @@ export async function handleGradeRequest(request, deps = {}) {
         verdict: g.verdict,
         reason_vi: g.reason_vi
       })),
-      p_model_name: model
+      p_model_name: modelUsed
     });
 
     if (!applyRes.ok) {
       console.error('Lỗi apply_student_ai_translation_grades:', applyRes.status, applyRes.data);
-      return jsonResponse({ error: 'Không lưu được kết quả AI chấm tự động.' }, 502);
+      const dbErr = (applyRes.data && applyRes.data.message) ? String(applyRes.data.message).slice(0, 140) : '';
+      return jsonResponse({
+        error: dbErr ? `Không lưu được kết quả AI chấm: ${dbErr}` : 'Không lưu được kết quả AI chấm tự động.'
+      }, 502);
     }
 
     return jsonResponse({
       ...(applyRes.data && typeof applyRes.data === 'object' ? applyRes.data : {}),
       results: orderedGrades.map(({ answer_hash, ...pub }) => pub),
-      model,
+      model: modelUsed,
       stats: {
         total: cleanItems.length,
         cache_hits: cacheHitsCount,
