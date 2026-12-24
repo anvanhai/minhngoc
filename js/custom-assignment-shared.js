@@ -1715,6 +1715,17 @@
     const qp = (q.question_payload && typeof q.question_payload === 'object') ? { ...q.question_payload } : {};
     const ap = (q.answer_payload && typeof q.answer_payload === 'object') ? { ...q.answer_payload } : {};
 
+    if (q.question_type === 'translation') {
+      const cleanedAcc = (Array.isArray(ap.accepted_answers) ? ap.accepted_answers : [])
+        .map(x => String(x == null ? '' : x).replace(/\r\n?/g, '\n').trim())
+        .filter(Boolean);
+      return {
+        ...q,
+        question_payload: qp,
+        answer_payload: { ...ap, accepted_answers: cleanedAcc }
+      };
+    }
+
     if (q.question_type !== 'word_order') {
       return { ...q, question_payload: qp, answer_payload: ap };
     }

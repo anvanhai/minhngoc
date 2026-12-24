@@ -1682,7 +1682,9 @@
       return formatWordOrderAnswersText(q, answerPayload);
     }
     if (t === 'translation') {
-      return (ap.accepted_answers || []).join(' / ');
+      const acc = (ap.accepted_answers || []).filter(Boolean);
+      if (acc.length <= 1) return acc[0] || '';
+      return acc.some(s => String(s).includes('\n')) ? acc.join('\n— hoặc —\n') : acc.join(' / ');
     }
     if (t === 'short_essay') {
       return safeStr(ap.sample_answer);

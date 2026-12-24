@@ -375,14 +375,14 @@ window.AdminLessonReview = (function () {
             </select>
           </div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
-            <span style="font-size: 12.5px; font-weight: 700;">Các đáp án dịch mẫu chấp nhận được *</span>
+            <span style="font-size: 12.5px; font-weight: 700;">Các đáp án dịch mẫu chấp nhận được * (Enter để xuống dòng nếu dịch nhiều câu)</span>
             <button type="button" class="btn btn-outline btn-sm lr-ed-add-trans-ans" data-qidx="${qIdx}" style="font-size: 12px; padding: 2px 8px;">➕ Thêm phương án dịch</button>
           </div>
           <div style="display: flex; flex-direction: column; gap: 6px;">
             ${accepted.map((ans, aIdx) => `
-              <div style="display: flex; gap: 6px; align-items: center;">
-                <input type="text" class="form-control lr-ed-trans-ans-inp" data-qidx="${qIdx}" data-aidx="${aIdx}" value="${esc(ans)}" placeholder="Phương án dịch đúng #${aIdx + 1}...">
-                ${accepted.length > 1 ? `<button type="button" class="btn btn-outline btn-sm lr-ed-del-trans-ans" data-qidx="${qIdx}" data-aidx="${aIdx}" style="color: var(--danger);">×</button>` : ''}
+              <div style="display: flex; gap: 6px; align-items: flex-start;">
+                <textarea class="form-control lr-ed-trans-ans-inp" data-qidx="${qIdx}" data-aidx="${aIdx}" rows="2" placeholder="Phương án dịch đúng #${aIdx + 1} (Enter để xuống dòng)..." style="resize: vertical; line-height: 1.45;">${esc(ans)}</textarea>
+                ${accepted.length > 1 ? `<button type="button" class="btn btn-outline btn-sm lr-ed-del-trans-ans" data-qidx="${qIdx}" data-aidx="${aIdx}" style="color: var(--danger); min-height: 36px; flex-shrink: 0;">×</button>` : ''}
               </div>
             `).join('')}
           </div>

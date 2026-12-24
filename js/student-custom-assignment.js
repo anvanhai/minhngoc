@@ -1919,7 +1919,9 @@ window.StudentCustomAssignment = (function () {
       return (ans.blanks || []).map(b => (b.accepted || []).join(' / ')).join(' | ');
     }
     if (q.question_type === 'translation') {
-      return (ans.accepted_answers || []).join(' / ');
+      const acc = (ans.accepted_answers || []).filter(Boolean);
+      if (acc.length <= 1) return acc[0] || '';
+      return acc.some(s => String(s).includes('\n')) ? acc.join('\n— hoặc —\n') : acc.join(' / ');
     }
     if (q.question_type === 'word_order') {
       if (typeof shared.formatWordOrderAnswersText === 'function') {

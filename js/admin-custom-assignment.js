@@ -471,6 +471,9 @@ window.AdminCustomAssignment = (function () {
     const dir = qp.direction || 'vi_to_zh';
     const manual = Boolean(qp.requires_manual_grading);
     const disabledAttr = state.questionsLocked ? 'disabled' : '';
+    const accepted = (Array.isArray(ap.accepted_answers) && ap.accepted_answers.length > 0)
+      ? ap.accepted_answers
+      : [''];
 
     return `
       <div class="ca-tr-grid">
@@ -489,10 +492,20 @@ window.AdminCustomAssignment = (function () {
         </div>
       </div>
       <div>
-        <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">
-          ${manual ? 'Đáp án gợi ý để hiện sau khi chấm (tùy chọn):' : 'Các đáp án đúng được chấp nhận (mỗi câu một dòng — tự động bỏ dấu câu & khoảng trắng thừa):'}
-        </label>
-        <textarea class="form-control ca-tr-answers" data-idx="${idx}" rows="3" placeholder="Ví dụ:&#10;我准备好了。&#10;我已准备好" ${disabledAttr} style="font-size: 13px;">${shared.escapeHtml((ap.accepted_answers || []).join('\n'))}</textarea>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+          <label style="font-size: 12px; font-weight: 700; margin: 0;">
+            ${manual ? 'Đáp án gợi ý để hiện sau khi chấm (tùy chọn):' : 'Đáp án đúng (Enter để xuống dòng nếu dịch nhiều câu):'}
+          </label>
+          ${!state.questionsLocked ? `<button type="button" class="btn btn-outline btn-sm ca-tr-add-ans" data-idx="${idx}" style="font-size: 12px; padding: 3px 10px; min-height: 32px;">➕ Thêm cách dịch đúng khác</button>` : ''}
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          ${accepted.map((ansVal, aIdx) => `
+            <div style="display: flex; gap: 6px; align-items: flex-start;">
+              <textarea class="form-control ca-tr-ans-item" data-idx="${idx}" data-aidx="${aIdx}" rows="2" placeholder="${aIdx === 0 ? 'Nhập đáp án chuẩn (có thể nhấn Enter để xuống dòng nếu đề có nhiều câu)...' : `Cách dịch đúng thay thế #${aIdx + 1}...`}" ${disabledAttr} style="font-size: 13.5px; line-height: 1.45; resize: vertical;">${shared.escapeHtml(ansVal || '')}</textarea>
+              ${(!state.questionsLocked && accepted.length > 1) ? `<button type="button" class="btn btn-outline btn-sm ca-tr-del-ans" data-idx="${idx}" data-aidx="${aIdx}" title="Xóa phương án này" style="color: var(--danger); border-color: var(--danger-border); min-height: 36px; flex-shrink: 0;">×</button>` : ''}
+            </div>
+          `).join('')}
+        </div>
       </div>
     `;
   }
@@ -1415,10 +1428,38 @@ window.AdminCustomAssignment = (function () {
       state.questions[i].question_payload.requires_manual_grading = chk.checked;
       refreshTypeBodyInPlace(i);
     }));
-    scope.querySelectorAll('.ca-tr-answers').forEach(ta => ta.addEventListener('input', () => {
+    scope.querySelectorAll('.ca-tr-ans-item').forEach(ta => ta.addEventListener('input', () => {
       const i = parseInt(ta.dataset.idx, 10);
-      state.questions[i].answer_payload.accepted_answers = ta.value.split('\n').map(x => x.trim()).filter(Boolean);
+      const aIdx = parseInt(ta.dataset.aidx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      if (!Array.isArray(q.answer_payload.accepted_answers) || q.answer_payload.accepted_answers.length === 0) {
+        q.answer_payload.accepted_answers = [''];
+      }
+      q.answer_payload.accepted_answers[aIdx] = ta.value;
       syncQuestionValidationUi(i);
+    }));
+    scope.querySelectorAll('.ca-tr-add-ans').forEach(btn => btn.addEventListener('click', () => {
+      const i = parseInt(btn.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      if (!Array.isArray(q.answer_payload.accepted_answers) || q.answer_payload.accepted_answers.length === 0) {
+        q.answer_payload.accepted_answers = [''];
+      }
+      q.answer_payload.accepted_answers.push('');
+      refreshTypeBodyInPlace(i);
+    }));
+    scope.querySelectorAll('.ca-tr-del-ans').forEach(btn => btn.addEventListener('click', () => {
+      const i = parseInt(btn.dataset.idx, 10);
+      const aIdx = parseInt(btn.dataset.aidx, 10);
+      const q = state.questions[i];
+      if (!q || !q.answer_payload || !Array.isArray(q.answer_payload.accepted_answers)) return;
+      if (q.answer_payload.accepted_answers.length > 1) {
+        q.answer_payload.accepted_answers.splice(aIdx, 1);
+        refreshTypeBodyInPlace(i);
+      }
     }));
 
     // Word Order
@@ -3126,8 +3167,11 @@ window.AdminCustomAssignment = (function () {
         expectedText = blanks.map(b => (b && Array.isArray(b.accepted) ? b.accepted : []).join(' / ')).join(' | ');
       } else if (it.question_type === 'translation') {
         studentRespText = (typeof resp.text === 'string' && resp.text.trim()) ? resp.text : 'Chưa trả lời';
-        const acc = Array.isArray(ans.accepted_answers) ? ans.accepted_answers : [];
-        expectedText = acc.join(' / ');
+        const acc = Array.isArray(ans.accepted_answers) ? ans.accepted_answers.filter(Boolean) : [];
+        const hasMultiline = acc.some(s => String(s).includes('\n'));
+        expectedText = acc.length <= 1
+          ? (acc[0] || '')
+          : (hasMultiline ? acc.join('\n— hoặc —\n') : acc.join(' / '));
       } else if (it.question_type === 'word_order') {
         const toks = Array.isArray(qp.shuffled_tokens) ? qp.shuffled_tokens.filter(t => t && typeof t === 'object') : [];
         const tokMap = new Map(toks.map(t => [t.id, t.text]));
