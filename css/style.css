@@ -10814,3 +10814,51 @@ body.stu-modal-open {
     max-width: 100%;
   }
 }
+
+/* ============================================================================
+   SẮP XẾP CÂU NHIỀU ĐÁP ÁN ĐÚNG (word_order multi-answer)
+   ============================================================================ */
+.ca-wo-alt-sentences,
+.lr-ed-wo-alt-sentences {
+  width: 100%;
+  line-height: 1.55;
+  resize: vertical;
+  min-height: 64px;
+}
+
+.ca-wo-multi-answers,
+.lr-wo-multi-answers {
+  margin: 6px 0 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ca-wo-multi-answers li,
+.lr-wo-multi-answers li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.ca-feedback-card.is-right .ca-wo-multi-answers li,
+.lr-feedback-card.is-right .lr-wo-multi-answers li {
+  border-color: var(--success-border);
+}
+
+.ca-feedback-card.is-wrong .ca-wo-multi-answers li,
+.lr-feedback-card.is-wrong .lr-wo-multi-answers li {
+  border-color: var(--border-color);
+}

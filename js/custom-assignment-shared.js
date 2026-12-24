@@ -9,6 +9,7 @@
   'use strict';
 
   const MAX_QUESTIONS = 100;
+  const MAX_WORD_ORDER_ALTERNATIVES = 20;
   const LIMITS = {
     TITLE: 250,
     DESCRIPTION: 2000,
@@ -22,6 +23,7 @@
     MAX_PAIRS: 12,
     MAX_BLANKS: 10,
     MAX_TOKENS: 40,
+    MAX_WORD_ORDER_ALTERNATIVES,
     DICTATION_SCRIPT: 400,
     DICTATION_MEANING: 500,
     DICTATION_MAX_VARIANTS: 20,
@@ -1329,6 +1331,465 @@
     return tokens;
   }
 
+  function normWordOrderTokenText(val) {
+    if (val === null || val === undefined) return '';
+    return toHalfWidth(String(val))
+      .replace(/[\uFEFF\u200B\u200C\u200D\u2060]/g, '')
+      .trim();
+  }
+
+  function normWordOrderCompact(val) {
+    return normWordOrderTokenText(val).replace(/\s+/g, '').toLowerCase();
+  }
+
+  function formatWordOrderTokensSentence(tokens) {
+    const arr = Array.isArray(tokens) ? tokens : [];
+    const parts = [];
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      const txt = normWordOrderTokenText(typeof item === 'string' ? item : (item && item.text));
+      if (txt) parts.push(txt);
+    }
+    let out = '';
+    let prev = '';
+    for (let i = 0; i < parts.length; i++) {
+      const cur = parts[i];
+      if (!out) {
+        out = cur;
+      } else if (/[A-Za-z0-9]/.test(prev) && /[A-Za-z0-9]/.test(cur)) {
+        out += ' ' + cur;
+      } else {
+        out += cur;
+      }
+      prev = cur;
+    }
+    return out;
+  }
+
+  function cleanWordOrderRawDisplaySentence(raw) {
+    const trimmed = normWordOrderTokenText(raw);
+    if (!trimmed) return '';
+    if (trimmed.includes('|')) {
+      return formatWordOrderTokensSentence(trimmed.split('|'));
+    }
+    if (trimmed.includes('/')) {
+      return formatWordOrderTokensSentence(trimmed.split('/'));
+    }
+    return trimmed;
+  }
+
+  function resolveWordOrderArrangementTokens(rawSentence, primaryTokens, distractorTokens) {
+    const raw = normWordOrderTokenText(rawSentence);
+    if (!raw) return null;
+
+    const pList = (Array.isArray(primaryTokens) ? primaryTokens : [])
+      .map((t, i) => ({
+        id: safeStr(t && t.id, `tok_${i + 1}`),
+        text: normWordOrderTokenText(t && t.text),
+        compactText: normWordOrderTokenText(t && t.text).replace(/\s+/g, '')
+      }))
+      .filter(t => t.text !== '');
+
+    const dList = (Array.isArray(distractorTokens) ? distractorTokens : [])
+      .map((t, i) => ({
+        id: safeStr(t && t.id, `dist_${i + 1}`),
+        text: normWordOrderTokenText(t && t.text),
+        compactText: normWordOrderTokenText(t && t.text).replace(/\s+/g, '')
+      }))
+      .filter(t => t.text !== '');
+
+    const pool = [...pList, ...dList];
+    if (pool.length === 0) return null;
+
+    function matchExactParts(parts) {
+      if (!Array.isArray(parts) || parts.length === 0) return null;
+      const used = new Array(pool.length).fill(false);
+      const matched = [];
+      for (let i = 0; i < parts.length; i++) {
+        const part = normWordOrderTokenText(parts[i]);
+        if (!part) continue;
+        let hitIdx = -1;
+        for (let j = 0; j < pool.length; j++) {
+          if (!used[j] && pool[j].text === part) {
+            hitIdx = j;
+            break;
+          }
+        }
+        if (hitIdx < 0) return null;
+        used[hitIdx] = true;
+        matched.push({ id: pool[hitIdx].id, text: pool[hitIdx].text });
+      }
+      return matched.length > 0 ? matched : null;
+    }
+
+    if (raw.includes('|') && !pool.some(t => t.text.includes('|'))) {
+      return matchExactParts(raw.split('|').map(normWordOrderTokenText).filter(Boolean));
+    }
+
+    if (raw.includes('/') && !pool.some(t => t.text.includes('/'))) {
+      return matchExactParts(raw.split('/').map(normWordOrderTokenText).filter(Boolean));
+    }
+
+    if (/\s+/.test(raw)) {
+      const wsRes = matchExactParts(raw.split(/\s+/).map(normWordOrderTokenText).filter(Boolean));
+      if (wsRes) return wsRes;
+    }
+
+    const compact = raw.replace(/\s+/g, '');
+    if (!compact) return null;
+
+    const used = new Array(pool.length).fill(false);
+    const chosen = [];
+
+    function backtrack(pos) {
+      if (pos === compact.length) {
+        return chosen.length > 0;
+      }
+      const triedCompact = new Set();
+      for (let i = 0; i < pool.length; i++) {
+        if (used[i]) continue;
+        const ct = pool[i].compactText;
+        if (!ct || triedCompact.has(ct)) continue;
+        triedCompact.add(ct);
+        if (compact.startsWith(ct, pos)) {
+          used[i] = true;
+          chosen.push({ id: pool[i].id, text: pool[i].text });
+          if (backtrack(pos + ct.length)) return true;
+          chosen.pop();
+          used[i] = false;
+        }
+      }
+      return false;
+    }
+
+    if (backtrack(0)) {
+      return chosen.slice();
+    }
+    return null;
+  }
+
+  function validateDirectAcceptedArrangements(arrangements, primaryTokens, distractorTokens, label) {
+    const errors = [];
+    if (!Array.isArray(arrangements)) {
+      errors.push(`${label} (Sắp xếp từ): Danh sách accepted_arrangements không đúng định dạng mảng.`);
+      return errors;
+    }
+    if (arrangements.length > LIMITS.MAX_WORD_ORDER_ALTERNATIVES) {
+      errors.push(`${label} (Sắp xếp từ): Tối đa ${LIMITS.MAX_WORD_ORDER_ALTERNATIVES} cách sắp xếp đúng bổ sung.`);
+    }
+
+    const pool = [...primaryTokens, ...distractorTokens]
+      .map((t, i) => ({
+        id: safeStr(t && t.id, `tok_${i + 1}`),
+        text: normWordOrderTokenText(t && t.text)
+      }))
+      .filter(t => t.text !== '');
+
+    const idToText = new Map();
+    const maxCountById = new Map();
+    const maxCountByText = new Map();
+    pool.forEach(t => {
+      idToText.set(t.id, t.text);
+      maxCountById.set(t.id, (maxCountById.get(t.id) || 0) + 1);
+      maxCountByText.set(t.text, (maxCountByText.get(t.text) || 0) + 1);
+    });
+
+    arrangements.forEach((arr, idx) => {
+      if (!arr || typeof arr !== 'object') {
+        errors.push(`${label} (Sắp xếp từ): Phương án sắp xếp #${idx + 1} không hợp lệ.`);
+        return;
+      }
+      const hasIds = Array.isArray(arr.token_ids) && arr.token_ids.length > 0;
+      const hasTokens = Array.isArray(arr.tokens) && arr.tokens.length > 0;
+      const rawSent = normWordOrderTokenText(arr.sentence);
+
+      if (hasIds) {
+        const usedIds = new Map();
+        let bad = false;
+        const resolvedTexts = [];
+        for (let j = 0; j < arr.token_ids.length; j++) {
+          const id = String(arr.token_ids[j] || '');
+          if (!idToText.has(id)) {
+            bad = true;
+            break;
+          }
+          const nextCnt = (usedIds.get(id) || 0) + 1;
+          if (nextCnt > (maxCountById.get(id) || 0)) {
+            bad = true;
+            break;
+          }
+          usedIds.set(id, nextCnt);
+          resolvedTexts.push(idToText.get(id));
+        }
+        if (bad) {
+          errors.push(`${label} (Sắp xếp từ): Phương án sắp xếp #${idx + 1} chứa mảnh từ không thuộc danh sách mảnh của câu.`);
+          return;
+        }
+        if (hasTokens) {
+          const arrTexts = arr.tokens.map(t => normWordOrderTokenText(typeof t === 'string' ? t : (t && t.text)));
+          if (arrTexts.length !== resolvedTexts.length || arrTexts.some((t, j) => t !== resolvedTexts[j])) {
+            errors.push(`${label} (Sắp xếp từ): Phương án sắp xếp #${idx + 1} có nội dung mảnh từ không khớp token_ids.`);
+          }
+        }
+      } else if (hasTokens) {
+        const usedTexts = new Map();
+        let bad = false;
+        for (let j = 0; j < arr.tokens.length; j++) {
+          const txt = normWordOrderTokenText(typeof arr.tokens[j] === 'string' ? arr.tokens[j] : (arr.tokens[j] && arr.tokens[j].text));
+          if (!txt || !maxCountByText.has(txt)) {
+            bad = true;
+            break;
+          }
+          const nextCnt = (usedTexts.get(txt) || 0) + 1;
+          if (nextCnt > (maxCountByText.get(txt) || 0)) {
+            bad = true;
+            break;
+          }
+          usedTexts.set(txt, nextCnt);
+        }
+        if (bad) {
+          errors.push(`${label} (Sắp xếp từ): Phương án sắp xếp #${idx + 1} chứa mảnh từ không thuộc danh sách mảnh của câu.`);
+        }
+      } else if (rawSent) {
+        if (!resolveWordOrderArrangementTokens(rawSent, primaryTokens, distractorTokens)) {
+          errors.push(`${label} (Sắp xếp từ): Cách sắp xếp bổ sung "${rawSent}" không thể ghép từ danh sách mảnh từ và mảnh gây nhiễu hiện có.`);
+        }
+      } else {
+        errors.push(`${label} (Sắp xếp từ): Phương án sắp xếp #${idx + 1} bị rỗng.`);
+      }
+    });
+
+    return errors;
+  }
+
+  function getWordOrderValidArrangements(qOrAnswerPayload, questionPayload) {
+    const isQ = Boolean(
+      qOrAnswerPayload &&
+      typeof qOrAnswerPayload === 'object' &&
+      (Object.prototype.hasOwnProperty.call(qOrAnswerPayload, 'answer_payload') ||
+       Object.prototype.hasOwnProperty.call(qOrAnswerPayload, 'question_type'))
+    );
+    const ap = isQ ? (qOrAnswerPayload.answer_payload || {}) : (qOrAnswerPayload || {});
+    const qp = questionPayload || (isQ ? (qOrAnswerPayload.question_payload || {}) : {});
+
+    const shuffledTokens = Array.isArray(qp.shuffled_tokens)
+      ? qp.shuffled_tokens
+      : (Array.isArray(qp._preview_shuffled_tokens) ? qp._preview_shuffled_tokens : []);
+    const rawPrimary = Array.isArray(ap.tokens) ? ap.tokens : [];
+    const rawDistractors = Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : [];
+
+    const idMap = new Map();
+    shuffledTokens.forEach((t, idx) => {
+      if (!t) return;
+      const id = safeStr(t.id, `pool_${idx + 1}`);
+      const text = normWordOrderTokenText(t.text);
+      if (text) idMap.set(id, { id, text });
+    });
+    rawPrimary.forEach((t, idx) => {
+      if (!t) return;
+      const id = safeStr(t.id, `tok_${idx + 1}`);
+      const text = normWordOrderTokenText(t.text);
+      if (text && !idMap.has(id)) idMap.set(id, { id, text });
+    });
+    rawDistractors.forEach((t, idx) => {
+      if (!t) return;
+      const id = safeStr(t.id, `dist_${idx + 1}`);
+      const text = normWordOrderTokenText(t.text);
+      if (text && !idMap.has(id)) idMap.set(id, { id, text });
+    });
+
+    const resolvePrimary = rawPrimary.length > 0 ? rawPrimary : shuffledTokens;
+    const resolveDistractors = rawPrimary.length > 0 ? rawDistractors : [];
+
+    const result = [];
+    const seenSeq = new Set();
+    const seenCompact = new Set();
+
+    function pushCandidate(tokenObjs, fallbackSentence) {
+      const cleanObjs = (Array.isArray(tokenObjs) ? tokenObjs : [])
+        .map(t => ({
+          id: safeStr(t && t.id, ''),
+          text: normWordOrderTokenText(typeof t === 'string' ? t : (t && t.text))
+        }))
+        .filter(t => t.text !== '');
+      const tokenTexts = cleanObjs.map(t => t.text);
+      const tokenIds = cleanObjs.map(t => t.id).filter(Boolean);
+      const sentence = tokenTexts.length > 0
+        ? formatWordOrderTokensSentence(tokenTexts)
+        : cleanWordOrderRawDisplaySentence(fallbackSentence);
+      if (!sentence && tokenTexts.length === 0) return;
+
+      const seqKey = tokenTexts.length > 0 ? tokenTexts.join('\u0001') : '';
+      const compactKey = normWordOrderCompact(sentence);
+      if (seqKey ? seenSeq.has(seqKey) : (compactKey && seenCompact.has(compactKey))) {
+        return;
+      }
+      if (seqKey) seenSeq.add(seqKey);
+      if (compactKey) seenCompact.add(compactKey);
+      result.push({
+        sentence,
+        token_ids: tokenIds,
+        tokens: tokenTexts
+      });
+    }
+
+    // 1. Primary arrangement (luôn đứng đầu)
+    let primaryTokenObjs = null;
+    if (rawPrimary.length > 0) {
+      primaryTokenObjs = rawPrimary.map((t, i) => ({
+        id: safeStr(t && t.id, `tok_${i + 1}`),
+        text: normWordOrderTokenText(t && t.text)
+      })).filter(t => t.text !== '');
+    } else if (Array.isArray(ap.correct_token_ids) && ap.correct_token_ids.length > 0 && idMap.size > 0) {
+      const mapped = ap.correct_token_ids.map(id => idMap.get(String(id))).filter(Boolean);
+      if (mapped.length > 0) primaryTokenObjs = mapped;
+    } else if (normWordOrderTokenText(ap.correct_sentence)) {
+      primaryTokenObjs = resolveWordOrderArrangementTokens(ap.correct_sentence, resolvePrimary, resolveDistractors);
+    }
+    pushCandidate(primaryTokenObjs, ap.correct_sentence || '');
+
+    // 2. accepted_arrangements
+    if (Array.isArray(ap.accepted_arrangements)) {
+      ap.accepted_arrangements.forEach(arr => {
+        if (!arr || typeof arr !== 'object') return;
+        let tokObjs = null;
+        if (Array.isArray(arr.token_ids) && arr.token_ids.length > 0 && idMap.size > 0) {
+          const mapped = arr.token_ids.map(id => idMap.get(String(id))).filter(Boolean);
+          if (mapped.length === arr.token_ids.length) tokObjs = mapped;
+        }
+        if (!tokObjs && Array.isArray(arr.tokens) && arr.tokens.length > 0) {
+          const arrIds = Array.isArray(arr.token_ids) ? arr.token_ids : [];
+          tokObjs = arr.tokens.map((t, idx) => ({
+            id: safeStr(arrIds[idx], ''),
+            text: normWordOrderTokenText(typeof t === 'string' ? t : (t && t.text))
+          })).filter(t => t.text !== '');
+        }
+        if (!tokObjs && normWordOrderTokenText(arr.sentence)) {
+          tokObjs = resolveWordOrderArrangementTokens(arr.sentence, resolvePrimary, resolveDistractors);
+        }
+        pushCandidate(tokObjs, arr.sentence || '');
+      });
+    }
+
+    // 3. accepted_sentences (fallback hoặc chưa biên dịch sang accepted_arrangements)
+    if (Array.isArray(ap.accepted_sentences)) {
+      ap.accepted_sentences.forEach(rawAlt => {
+        const s = normWordOrderTokenText(rawAlt);
+        if (!s) return;
+        const resolved = resolveWordOrderArrangementTokens(s, resolvePrimary, resolveDistractors);
+        pushCandidate(resolved, s);
+      });
+    }
+
+    return result;
+  }
+
+  function getWordOrderAnswerDisplayList(q, ans) {
+    const arrs = ans
+      ? getWordOrderValidArrangements(ans, q && q.question_payload)
+      : getWordOrderValidArrangements(q);
+    return arrs.map(a => a.sentence).filter(Boolean);
+  }
+
+  function formatWordOrderAnswersText(q, ans) {
+    const list = getWordOrderAnswerDisplayList(q, ans);
+    if (list.length === 0) return '';
+    if (list.length === 1) return list[0];
+    return list.join(' / ');
+  }
+
+  function renderWordOrderAnswersHtml(q, ans, opts) {
+    const list = getWordOrderAnswerDisplayList(q, ans);
+    if (list.length === 0) return '';
+    if (list.length === 1) {
+      return `<strong>${escapeHtml(list[0])}</strong>`;
+    }
+    const extraCls = (opts && opts.listClass) ? ` ${escapeHtml(opts.listClass)}` : '';
+    return `<ul class="ca-wo-multi-answers${extraCls}">${list.map((s, idx) =>
+      `<li class="ca-wo-multi-answer-item"><span class="ca-wo-alt-idx">Cách ${idx + 1}:</span> <strong>${escapeHtml(s)}</strong></li>`
+    ).join('')}</ul>`;
+  }
+
+  function prepareQuestionForSave(q) {
+    if (!q || typeof q !== 'object') return q;
+    const qp = (q.question_payload && typeof q.question_payload === 'object') ? { ...q.question_payload } : {};
+    const ap = (q.answer_payload && typeof q.answer_payload === 'object') ? { ...q.answer_payload } : {};
+
+    if (q.question_type !== 'word_order') {
+      return { ...q, question_payload: qp, answer_payload: ap };
+    }
+
+    const tokens = (Array.isArray(ap.tokens) ? ap.tokens : [])
+      .map((t, idx) => ({
+        id: safeStr(t && t.id, `tok_${idx + 1}`),
+        text: normWordOrderTokenText(t && t.text)
+      }))
+      .filter(t => t.text !== '');
+
+    const distractors = (Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : [])
+      .map((t, idx) => ({
+        id: safeStr(t && t.id, `dist_${idx + 1}`),
+        text: normWordOrderTokenText(t && t.text)
+      }))
+      .filter(t => t.text !== '');
+
+    const correctSentence = safeStr(ap.correct_sentence, '').trim() || formatWordOrderTokensSentence(tokens);
+    const nextAp = {
+      ...ap,
+      correct_sentence: correctSentence,
+      tokens,
+      distractor_tokens: distractors
+    };
+
+    const rawAcceptedSentences = Array.isArray(ap.accepted_sentences)
+      ? ap.accepted_sentences.map(s => safeStr(s, '').trim()).filter(Boolean)
+      : [];
+
+    if (rawAcceptedSentences.length > 0) {
+      // Giữ nguyên các chuỗi thầy/cô nhập (kể cả chuỗi lỗi) để validateQuestion bắt lỗi thay vì âm thầm loại bỏ
+      nextAp.accepted_sentences = rawAcceptedSentences;
+
+      const seenSeq = new Set();
+      const primSeq = tokens.map(t => t.text).join('\u0001');
+      if (primSeq) seenSeq.add(primSeq);
+
+      const resolvedList = [];
+      rawAcceptedSentences.forEach(alt => {
+        const resolved = resolveWordOrderArrangementTokens(alt, tokens, distractors);
+        if (!resolved || resolved.length === 0) return;
+        const seqKey = resolved.map(t => t.text).join('\u0001');
+        if (seenSeq.has(seqKey)) return;
+        seenSeq.add(seqKey);
+        resolvedList.push({
+          sentence: formatWordOrderTokensSentence(resolved),
+          token_ids: resolved.map(t => t.id),
+          tokens: resolved.map(t => t.text)
+        });
+      });
+      nextAp.accepted_arrangements = resolvedList;
+    } else {
+      delete nextAp.accepted_sentences;
+      if (Array.isArray(ap.accepted_arrangements) && ap.accepted_arrangements.length > 0) {
+        nextAp.accepted_arrangements = ap.accepted_arrangements;
+      } else {
+        delete nextAp.accepted_arrangements;
+      }
+    }
+
+    return {
+      ...q,
+      question_payload: {
+        ...qp,
+        distractor_count: distractors.length
+      },
+      answer_payload: nextAp
+    };
+  }
+
+  function prepareQuestionsForSave(list) {
+    return (Array.isArray(list) ? list : []).map(prepareQuestionForSave);
+  }
+
   function makeEmptyQuestion(questionType = 'mcq') {
     const type = QUESTION_TYPES[questionType] ? questionType : 'mcq';
     if (type === 'mcq') {
@@ -1560,13 +2021,36 @@
         errors.push(`${label} (Dịch câu): Đáp án tham khảo quá dài.`);
       }
     } else if (qType === 'word_order') {
-      const tokens = (Array.isArray(ap.tokens) ? ap.tokens : []).filter(t => String((t && t.text) || '').trim() !== '');
+      const tokens = (Array.isArray(ap.tokens) ? ap.tokens : []).filter(t => normWordOrderTokenText(t && t.text) !== '');
       if (tokens.length < 2) {
         errors.push(`${label} (Sắp xếp từ): Câu phải có ít nhất 2 mảnh từ hợp lệ.`);
       }
-      const distractors = (Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : []).filter(t => String((t && t.text) || '').trim() !== '');
+      const distractors = (Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : []).filter(t => normWordOrderTokenText(t && t.text) !== '');
       if (tokens.length + distractors.length > LIMITS.MAX_TOKENS) {
         errors.push(`${label} (Sắp xếp từ): Tổng số mảnh từ + gây nhiễu không vượt quá ${LIMITS.MAX_TOKENS}.`);
+      }
+
+      const rawAccepted = Array.isArray(ap.accepted_sentences)
+        ? ap.accepted_sentences.map(x => String(x || '').trim()).filter(Boolean)
+        : [];
+
+      if (rawAccepted.length > LIMITS.MAX_WORD_ORDER_ALTERNATIVES) {
+        errors.push(`${label} (Sắp xếp từ): Tối đa ${LIMITS.MAX_WORD_ORDER_ALTERNATIVES} cách sắp xếp đúng bổ sung.`);
+      }
+
+      rawAccepted.forEach((alt, altIdx) => {
+        if (alt.length > LIMITS.ANSWER_ITEM) {
+          errors.push(`${label} (Sắp xếp từ): Cách sắp xếp bổ sung #${altIdx + 1} vượt quá ${LIMITS.ANSWER_ITEM} ký tự.`);
+        } else if (tokens.length >= 2) {
+          const resolved = resolveWordOrderArrangementTokens(alt, tokens, distractors);
+          if (!resolved) {
+            errors.push(`${label} (Sắp xếp từ): Cách sắp xếp bổ sung "${alt}" không thể ghép từ danh sách mảnh từ và mảnh gây nhiễu hiện có.`);
+          }
+        }
+      });
+
+      if (ap.accepted_arrangements !== undefined && ap.accepted_arrangements !== null && tokens.length >= 2) {
+        errors.push(...validateDirectAcceptedArrangements(ap.accepted_arrangements, tokens, distractors, label));
       }
     } else if (qType === 'matching') {
       const pairs = Array.isArray(ap.pairs) ? ap.pairs : [];
@@ -1778,12 +2262,102 @@
     }
     if (q.question_type === 'word_order') {
       const tokens = Array.isArray(ap.tokens) ? ap.tokens : [];
-      const allPool = [...tokens, ...(Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : [])];
-      const map = new Map(allPool.map(t => [t.id, t.text]));
-      const expectedStr = tokens.map(t => t.text).join('|');
+      const distractors = Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : [];
+      const shuffledPool = (Array.isArray(qp.shuffled_tokens) && qp.shuffled_tokens.length > 0)
+        ? qp.shuffled_tokens
+        : (Array.isArray(qp._preview_shuffled_tokens) && qp._preview_shuffled_tokens.length > 0
+          ? qp._preview_shuffled_tokens
+          : [...tokens, ...distractors]);
+
       const gotIds = Array.isArray(resp.ordered_token_ids) ? resp.ordered_token_ids : [];
-      const gotStr = gotIds.map(id => map.get(id) || '').join('|');
-      const ok = gotIds.length === tokens.length && expectedStr !== '' && gotStr === expectedStr;
+      if (gotIds.length === 0) {
+        return { is_correct: false, points_earned: 0, needs_manual_grading: false };
+      }
+
+      const poolMap = new Map();
+      const maxCounts = new Map();
+      shuffledPool.forEach(t => {
+        if (!t || !t.id) return;
+        const id = String(t.id);
+        poolMap.set(id, normWordOrderTokenText(t.text));
+        maxCounts.set(id, (maxCounts.get(id) || 0) + 1);
+      });
+
+      const usedCounts = new Map();
+      const userTexts = [];
+      for (let i = 0; i < gotIds.length; i++) {
+        const tid = String(gotIds[i] || '');
+        if (!poolMap.has(tid)) {
+          return { is_correct: false, points_earned: 0, needs_manual_grading: false };
+        }
+        const nextCnt = (usedCounts.get(tid) || 0) + 1;
+        if (nextCnt > (maxCounts.get(tid) || 0)) {
+          return { is_correct: false, points_earned: 0, needs_manual_grading: false };
+        }
+        usedCounts.set(tid, nextCnt);
+        userTexts.push(poolMap.get(tid));
+      }
+
+      const resolvePrimary = tokens.length > 0 ? tokens : shuffledPool;
+      const resolveDistractors = tokens.length > 0 ? distractors : [];
+      const candidateArrays = [];
+      const compactFallbacks = [];
+
+      // 1. Primary arrangement
+      if (tokens.length > 0) {
+        const prim = tokens.map(t => normWordOrderTokenText(t && t.text)).filter(Boolean);
+        if (prim.length > 0) candidateArrays.push(prim);
+      } else if (Array.isArray(ap.correct_token_ids) && ap.correct_token_ids.length > 0) {
+        const prim = ap.correct_token_ids.map(id => poolMap.get(String(id))).filter(x => x !== undefined);
+        if (prim.length === ap.correct_token_ids.length && prim.length > 0) candidateArrays.push(prim);
+      } else if (normWordOrderTokenText(ap.correct_sentence)) {
+        const resolvedPrim = resolveWordOrderArrangementTokens(ap.correct_sentence, resolvePrimary, resolveDistractors);
+        if (resolvedPrim) candidateArrays.push(resolvedPrim.map(t => t.text));
+        else if (!String(ap.correct_sentence).includes('|')) compactFallbacks.push(normWordOrderCompact(ap.correct_sentence));
+      }
+
+      // 2. accepted_arrangements
+      if (Array.isArray(ap.accepted_arrangements)) {
+        ap.accepted_arrangements.forEach(arr => {
+          if (!arr || typeof arr !== 'object') return;
+          if (Array.isArray(arr.tokens) && arr.tokens.length > 0) {
+            const arrTexts = arr.tokens.map(t => normWordOrderTokenText(typeof t === 'string' ? t : (t && t.text))).filter(Boolean);
+            if (arrTexts.length > 0) candidateArrays.push(arrTexts);
+          } else if (Array.isArray(arr.token_ids) && arr.token_ids.length > 0) {
+            const mapped = arr.token_ids.map(id => poolMap.get(String(id))).filter(x => x !== undefined);
+            if (mapped.length === arr.token_ids.length && mapped.length > 0) candidateArrays.push(mapped);
+          } else if (normWordOrderTokenText(arr.sentence)) {
+            const resolved = resolveWordOrderArrangementTokens(arr.sentence, resolvePrimary, resolveDistractors);
+            if (resolved) candidateArrays.push(resolved.map(t => t.text));
+          }
+        });
+      }
+
+      // 3. accepted_sentences (fallback cho fixture trực tiếp hoặc chưa có accepted_arrangements)
+      if (Array.isArray(ap.accepted_sentences)) {
+        ap.accepted_sentences.forEach(rawAlt => {
+          const s = normWordOrderTokenText(rawAlt);
+          if (!s) return;
+          const resolved = resolveWordOrderArrangementTokens(s, resolvePrimary, resolveDistractors);
+          if (resolved) {
+            candidateArrays.push(resolved.map(t => t.text));
+          } else if (!s.includes('|')) {
+            compactFallbacks.push(normWordOrderCompact(s));
+          }
+        });
+      }
+
+      let ok = candidateArrays.some(cand =>
+        cand.length > 0 &&
+        userTexts.length === cand.length &&
+        userTexts.every((t, idx) => t === cand[idx])
+      );
+
+      if (!ok && compactFallbacks.length > 0) {
+        const userCompact = normWordOrderCompact(userTexts.join(''));
+        ok = Boolean(userCompact) && compactFallbacks.includes(userCompact);
+      }
+
       return { is_correct: ok, points_earned: ok ? pts : 0, needs_manual_grading: false };
     }
     if (q.question_type === 'matching') {
@@ -2388,6 +2962,7 @@
 
   const CustomAssignmentShared = {
     MAX_QUESTIONS,
+    MAX_WORD_ORDER_ALTERNATIVES,
     LIMITS,
     DICTATION_ALLOWED_EXTS,
     DICTATION_SAFARI_WARN_EXTS,
@@ -2409,6 +2984,15 @@
     generateUuidV4,
     countBlanksInPrompt,
     tokenizeSentenceForWordOrder,
+    normWordOrderTokenText,
+    formatWordOrderTokensSentence,
+    resolveWordOrderArrangementTokens,
+    getWordOrderValidArrangements,
+    getWordOrderAnswerDisplayList,
+    formatWordOrderAnswersText,
+    renderWordOrderAnswersHtml,
+    prepareQuestionForSave,
+    prepareQuestionsForSave,
     makeEmptyQuestion,
     validateQuestion,
     validateCustomAssignment,

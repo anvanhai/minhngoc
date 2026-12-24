@@ -358,15 +358,36 @@ window.StudentCustomAssignment = (function () {
       const expText = shared.safeStr(chk.explanation, '');
       const ansText = formatExpectedAnswerText(q, chk.answer_payload);
       const isDict = q.question_type === 'dictation';
-      const ansRenderedHtml = (isDict && typeof shared.formatStructuredScriptHtml === 'function')
-        ? shared.formatStructuredScriptHtml(ansText)
-        : `<strong class="dict-prewrap">${shared.escapeHtml(ansText)}</strong>`;
+      const isWordOrder = q.question_type === 'word_order';
+      const woAnswersList = (isWordOrder && chk.answer_payload && typeof shared.getWordOrderAnswerDisplayList === 'function')
+        ? shared.getWordOrderAnswerDisplayList(q, chk.answer_payload)
+        : (isWordOrder && ansText ? [ansText] : []);
+      const showWordOrderBox = isWordOrder && Boolean(chk.answer_payload) && (
+        (!chk.is_correct && (woAnswersList.length > 0 || Boolean(ansText))) ||
+        (chk.is_correct && woAnswersList.length >= 2)
+      );
+
+      let answerSectionHtml = '';
+      if (showWordOrderBox) {
+        const label = woAnswersList.length >= 2
+          ? (chk.is_correct ? `Các đáp án đúng (${woAnswersList.length} cách):` : `Đáp án đúng (${woAnswersList.length} cách):`)
+          : 'Đáp án đúng:';
+        const woHtml = (typeof shared.renderWordOrderAnswersHtml === 'function')
+          ? shared.renderWordOrderAnswersHtml(q, chk.answer_payload)
+          : `<strong class="dict-prewrap">${shared.escapeHtml(ansText)}</strong>`;
+        answerSectionHtml = `<div style="font-size: 13px; margin-top: 6px; margin-bottom: 4px;">${label} ${woHtml}</div>`;
+      } else if (!chk.is_correct && ansText) {
+        const ansRenderedHtml = (isDict && typeof shared.formatStructuredScriptHtml === 'function')
+          ? shared.formatStructuredScriptHtml(ansText)
+          : `<strong class="dict-prewrap">${shared.escapeHtml(ansText)}</strong>`;
+        answerSectionHtml = `<div style="font-size: 13px; margin-top: 6px; margin-bottom: 4px;">Đáp án đúng: ${ansRenderedHtml}</div>`;
+      }
 
       box.innerHTML = `
         <div class="ca-feedback-card ${cls}">
           <div style="font-weight: 800; margin-bottom: 4px;">${shared.escapeHtml(titleTxt)}</div>
           ${isDict ? '<div class="dict-align-slot"></div>' : ''}
-          ${(!chk.is_correct && ansText) ? `<div style="font-size: 13px; margin-top: 6px; margin-bottom: 4px;">Đáp án đúng: ${ansRenderedHtml}</div>` : ''}
+          ${answerSectionHtml}
           ${expText ? `<div style="font-size: 13px; opacity: 0.95;">💡 ${shared.escapeHtml(expText)}</div>` : ''}
         </div>
       `;
@@ -1901,6 +1922,9 @@ window.StudentCustomAssignment = (function () {
       return (ans.accepted_answers || []).join(' / ');
     }
     if (q.question_type === 'word_order') {
+      if (typeof shared.formatWordOrderAnswersText === 'function') {
+        return shared.formatWordOrderAnswersText(q, ans);
+      }
       if (ans.correct_sentence) return ans.correct_sentence;
       const tokMap = new Map((qp.shuffled_tokens || []).map(t => [t.id, t.text]));
       return (ans.correct_token_ids || []).map(id => tokMap.get(id) || '').join(' ');
@@ -2092,9 +2116,25 @@ window.StudentCustomAssignment = (function () {
               `;
             }
 
+            const canReveal = Boolean(resultData.can_reveal_answers);
             const yourAns = formatStudentItemRespText(it);
-            const rightAns = resultData.can_reveal_answers ? formatExpectedAnswerText(it, it.answer_payload) : '';
-            const exp = resultData.can_reveal_answers ? shared.safeStr(it.explanation, '') : '';
+            const rightAns = canReveal ? formatExpectedAnswerText(it, it.answer_payload) : '';
+            const exp = canReveal ? shared.safeStr(it.explanation, '') : '';
+            const woRightHtml = (() => {
+              if (!canReveal) return '';
+              if (it.question_type === 'word_order' && it.answer_payload) {
+                const woList = (typeof shared.getWordOrderAnswerDisplayList === 'function')
+                  ? shared.getWordOrderAnswerDisplayList(it, it.answer_payload)
+                  : (rightAns ? [rightAns] : []);
+                if (woList.length === 0 && !rightAns) return '';
+                const label = woList.length >= 2 ? `Đáp án đúng (${woList.length} cách):` : 'Đáp án đúng:';
+                const inner = (typeof shared.renderWordOrderAnswersHtml === 'function')
+                  ? shared.renderWordOrderAnswersHtml(it, it.answer_payload)
+                  : `<strong>${shared.escapeHtml(rightAns)}</strong>`;
+                return `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">${label} ${inner}</div>`;
+              }
+              return rightAns ? `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">Đáp án đúng: <strong>${shared.escapeHtml(rightAns)}</strong></div>` : '';
+            })();
 
             return `
               <div class="ca-result-item-card${hasCorr ? ' corr-item-highlight' : ''}" id="ca-res-part-${shared.escapeHtml(it.question_id)}" data-question-id="${shared.escapeHtml(it.question_id)}" data-has-correction="${hasCorr ? '1' : '0'}" style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
@@ -2108,7 +2148,7 @@ window.StudentCustomAssignment = (function () {
                 </div>
                 <div style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
                 <div style="font-size: 13px; color: var(--text-main);">Câu trả lời của bạn: <strong>${shared.escapeHtml(yourAns)}</strong></div>
-                ${rightAns ? `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">Đáp án đúng: <strong>${shared.escapeHtml(rightAns)}</strong></div>` : ''}
+                ${woRightHtml}
                 ${exp ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">💡 ${shared.escapeHtml(exp)}</div>` : ''}
                 ${teacherNoteHtml}
               </div>
@@ -2286,6 +2326,12 @@ window.StudentCustomAssignment = (function () {
         q.question_payload.word_bank = shared.shuffleArray(q.question_payload.word_bank);
       }
       if (q.question_type === 'word_order') {
+        if (!q.question_payload || typeof q.question_payload !== 'object') q.question_payload = {};
+        if (!q.answer_payload || typeof q.answer_payload !== 'object') q.answer_payload = {};
+        if (typeof shared.prepareQuestionForSave === 'function') {
+          const prepQ = shared.prepareQuestionForSave(q);
+          if (prepQ && prepQ.answer_payload) q.answer_payload = prepQ.answer_payload;
+        }
         const pool = [...(q.answer_payload.tokens || []), ...(q.answer_payload.distractor_tokens || [])];
         q.question_payload.shuffled_tokens = shared.shuffleArray(pool);
       }

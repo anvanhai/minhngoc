@@ -502,6 +502,11 @@ window.AdminCustomAssignment = (function () {
     const ap = q.answer_payload || {};
     const tokens = Array.isArray(ap.tokens) ? ap.tokens : [];
     const distractors = Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : [];
+    const altSentences = (Array.isArray(ap.accepted_sentences) && ap.accepted_sentences.length > 0)
+      ? ap.accepted_sentences
+      : (Array.isArray(ap.accepted_arrangements)
+        ? ap.accepted_arrangements.map(a => a && a.sentence).filter(Boolean)
+        : []);
     const disabledAttr = state.questionsLocked ? 'disabled' : '';
 
     return `
@@ -521,9 +526,14 @@ window.AdminCustomAssignment = (function () {
         </div>
       </div>
 
-      <div>
+      <div style="margin-bottom: 10px;">
         <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Mảnh gây nhiễu thêm vào (tùy chọn, ngăn cách bởi dấu <code>|</code>):</label>
         <input type="text" class="form-control ca-wo-distractors" data-idx="${idx}" value="${shared.escapeHtml(distractors.map(t => t.text).join(' | '))}" placeholder="Ví dụ: 吗 | 没 | 很" ${disabledAttr} style="height: 36px; font-size: 13px;">
+      </div>
+
+      <div>
+        <label style="font-size: 12px; font-weight: 700; display: block; margin-bottom: 4px;">Các cách sắp xếp đúng khác (tùy chọn — mỗi câu một dòng, dùng các mảnh từ ở trên):</label>
+        <textarea class="form-control ca-wo-alt-sentences" data-idx="${idx}" rows="2" placeholder="Ví dụ (mỗi dòng 1 câu đúng khác):&#10;今天 | 我 | 去 | 学校&#10;今天我去学校" ${disabledAttr} style="font-size: 13.5px; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;">${shared.escapeHtml(altSentences.join('\n'))}</textarea>
       </div>
     `;
   }
@@ -1414,20 +1424,32 @@ window.AdminCustomAssignment = (function () {
     // Word Order
     scope.querySelectorAll('.ca-wo-sentence').forEach(inp => inp.addEventListener('input', () => {
       const i = parseInt(inp.dataset.idx, 10);
-      state.questions[i].answer_payload.correct_sentence = inp.value;
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      q.answer_payload.correct_sentence = inp.value;
+      delete q.answer_payload.accepted_arrangements;
+      syncQuestionValidationUi(i);
     }));
     scope.querySelectorAll('.ca-wo-split-btn').forEach(b => b.addEventListener('click', () => {
       const i = parseInt(b.dataset.idx, 10);
       const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
       const parts = shared.tokenizeSentenceForWordOrder(q.answer_payload.correct_sentence || '');
       q.answer_payload.tokens = parts.map((txt, ti) => ({ id: `t_${ti + 1}`, text: txt }));
+      delete q.answer_payload.accepted_arrangements;
       refreshTypeBodyInPlace(i);
     }));
     scope.querySelectorAll('.ca-wo-tokens-edit').forEach(inp => inp.addEventListener('input', () => {
       const i = parseInt(inp.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
       const parts = inp.value.split('|').map(x => x.trim()).filter(Boolean);
       const tokens = parts.map((txt, ti) => ({ id: `t_${ti + 1}`, text: txt }));
-      state.questions[i].answer_payload.tokens = tokens;
+      q.answer_payload.tokens = tokens;
+      delete q.answer_payload.accepted_arrangements;
       const badgeHost = scope.querySelector('[data-role="wo-token-badges"]');
       if (badgeHost) {
         badgeHost.innerHTML = tokens.map((t, ti) => `<span class="import-badge-pill">${ti + 1}. ${shared.escapeHtml(t.text)}</span>`).join('');
@@ -1436,8 +1458,21 @@ window.AdminCustomAssignment = (function () {
     }));
     scope.querySelectorAll('.ca-wo-distractors').forEach(inp => inp.addEventListener('input', () => {
       const i = parseInt(inp.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
       const parts = inp.value.split('|').map(x => x.trim()).filter(Boolean);
-      state.questions[i].answer_payload.distractor_tokens = parts.map((txt, ti) => ({ id: `d_${ti + 1}`, text: txt }));
+      q.answer_payload.distractor_tokens = parts.map((txt, ti) => ({ id: `d_${ti + 1}`, text: txt }));
+      delete q.answer_payload.accepted_arrangements;
+      syncQuestionValidationUi(i);
+    }));
+    scope.querySelectorAll('.ca-wo-alt-sentences').forEach(ta => ta.addEventListener('input', () => {
+      const i = parseInt(ta.dataset.idx, 10);
+      const q = state.questions[i];
+      if (!q) return;
+      if (!q.answer_payload) q.answer_payload = {};
+      q.answer_payload.accepted_sentences = ta.value.split('\n').map(x => x.trim()).filter(Boolean);
+      delete q.answer_payload.accepted_arrangements;
       syncQuestionValidationUi(i);
     }));
 
@@ -1791,8 +1826,10 @@ window.AdminCustomAssignment = (function () {
   }
 
   function launchInlineStudentPreview() {
+    const shared = S();
     const host = el('ca-preview-inline-host');
     if (!host) return;
+    showModalAlert('');
     if (state.questions.length === 0) {
       showModalAlert('Hãy thêm ít nhất 1 câu hỏi ở Bước 2 để xem trước!');
       return;
@@ -1804,11 +1841,40 @@ window.AdminCustomAssignment = (function () {
 
     const settings = readSettingsFromDom();
     const title = (el('assign-title') && el('assign-title').value.trim()) || 'Xem trước bài tập';
+    const picker = getDueDatePicker();
+    const dueState = picker ? picker.getValidationState() : null;
+    const dueDate = (dueState && dueState.iso) || (el('assign-due-date') && el('assign-due-date').value) || new Date(Date.now() + 86400000).toISOString();
+    const rewardXp = (el('assign-xp') && el('assign-xp').value) || 30;
+
+    if (shared && typeof shared.validateCustomAssignment === 'function') {
+      const check = shared.validateCustomAssignment({
+        title,
+        dueDate,
+        rewardXp,
+        settings,
+        questions: state.questions,
+        isPublished: true
+      });
+      if (!check.valid) {
+        showModalAlert(check.errors.slice(0, 3).join(' '));
+        const firstErrIdx = state.questionsLocked ? -1 : findFirstInvalidQuestionIndex();
+        if (firstErrIdx !== -1) {
+          if (state.step !== 2) goToStep(2);
+          focusFirstInvalidQuestion(firstErrIdx);
+        }
+        return;
+      }
+    }
+
+    const preparedQuestions = (shared && typeof shared.prepareQuestionsForSave === 'function')
+      ? shared.prepareQuestionsForSave(state.questions)
+      : state.questions;
+
     host.style.display = 'block';
     window.StudentCustomAssignment.renderPreviewInContainer(host, {
       title,
       settings,
-      questions: state.questions
+      questions: preparedQuestions
     });
   }
 
@@ -1896,6 +1962,10 @@ window.AdminCustomAssignment = (function () {
       if (pubBtn && isPublished) pubBtn.textContent = '⏳ Đang giao bài...';
       if (draftBtn && !isPublished) draftBtn.textContent = '⏳ Đang lưu nháp...';
 
+      const preparedQuestions = (shared && typeof shared.prepareQuestionsForSave === 'function')
+        ? shared.prepareQuestionsForSave(state.questions)
+        : state.questions;
+
       const res = await window.Admin.upsertCustomAssignment({
         assignmentId: state.editingAssignmentId,
         classId: state.classId,
@@ -1906,7 +1976,7 @@ window.AdminCustomAssignment = (function () {
         rewardXp: parseInt(rewardXp || 30, 10),
         isPublished,
         customSettings: settings,
-        questions: state.questions,
+        questions: preparedQuestions,
         metadataOnly: Boolean(state.questionsLocked),
         clientAssignmentId: state.editingAssignmentId ? null : state.draftAssignmentId
       });
@@ -2849,7 +2919,9 @@ window.AdminCustomAssignment = (function () {
         const ordIds = Array.isArray(resp.ordered_token_ids) ? resp.ordered_token_ids : [];
         const ansToks = Array.isArray(ans.tokens) ? ans.tokens.filter(t => t && typeof t === 'object') : [];
         studentRespText = ordIds.map(id => tokMap.get(id) || '').join(' ').trim() || 'Chưa xếp';
-        expectedText = shared.safeStr(ans.correct_sentence, '') || ansToks.map(t => t.text).join(' ');
+        expectedText = (typeof shared.formatWordOrderAnswersText === 'function')
+          ? shared.formatWordOrderAnswersText(it, ans)
+          : (shared.safeStr(ans.correct_sentence, '') || ansToks.map(t => t.text).join(' '));
       } else if (it.question_type === 'matching') {
         const lItems = Array.isArray(qp.left_items) ? qp.left_items.filter(x => x && typeof x === 'object') : [];
         const rItems = Array.isArray(qp.right_items) ? qp.right_items.filter(x => x && typeof x === 'object') : [];
@@ -2919,6 +2991,26 @@ window.AdminCustomAssignment = (function () {
       const isDefaultOpen = Boolean(it.needs_manual_grading) || it.question_type === 'translation' || hasManualEdit;
       const partLabel = `Câu ${it.question_order ?? (itemIdx + 1)} · ${tMeta.shortLabel}`;
 
+      const woDisplayList = (it.question_type === 'word_order' && typeof shared.getWordOrderAnswerDisplayList === 'function')
+        ? shared.getWordOrderAnswerDisplayList(it, ans)
+        : (it.question_type === 'word_order' && expectedText ? [expectedText] : []);
+      const expectedAnswerHtml = (() => {
+        if (!expectedText && woDisplayList.length === 0) return '';
+        if (it.question_type === 'word_order') {
+          const label = woDisplayList.length >= 2
+            ? `Đáp án chuẩn (${woDisplayList.length} cách):`
+            : 'Đáp án chuẩn:';
+          const bodyHtml = (typeof shared.renderWordOrderAnswersHtml === 'function')
+            ? shared.renderWordOrderAnswersHtml(it, ans)
+            : `<span class="dict-prewrap">${shared.escapeHtml(expectedText)}</span>`;
+          return `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">${label}</span> ${bodyHtml}</div>`;
+        }
+        if (it.question_type === 'dictation' && typeof shared.formatStructuredScriptHtml === 'function') {
+          return `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> ${shared.formatStructuredScriptHtml(expectedText)}</div>`;
+        }
+        return `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> <span class="dict-prewrap">${shared.escapeHtml(expectedText)}</span></div>`;
+      })();
+
       return `
         <div style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--bg-subtle);">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
@@ -2930,7 +3022,7 @@ window.AdminCustomAssignment = (function () {
           </div>
           <div style="font-weight: 700; font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(shared.safeStr(it.prompt_text, ''))}</div>
           <div style="font-size: 13px; margin-bottom: 4px;"><span style="color: var(--text-muted);">Học viên trả lời:</span> <strong class="dict-prewrap">${shared.escapeHtml(studentRespText)}</strong></div>
-          ${expectedText ? `<div style="font-size: 12.5px; color: var(--success);"><span style="color: var(--text-muted);">Đáp án chuẩn:</span> ${it.question_type === 'dictation' && typeof shared.formatStructuredScriptHtml === 'function' ? shared.formatStructuredScriptHtml(expectedText) : `<span class="dict-prewrap">${shared.escapeHtml(expectedText)}</span>`}</div>` : ''}
+          ${expectedAnswerHtml}
           ${dictationExtraHtml}
           ${!isDefaultOpen ? `
             <div style="margin-top: 8px;">

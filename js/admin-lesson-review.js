@@ -309,6 +309,11 @@ window.AdminLessonReview = (function () {
       case 'word_order': {
         const tokens = Array.isArray(ap.tokens) ? ap.tokens : [];
         const distractors = Array.isArray(ap.distractor_tokens) ? ap.distractor_tokens : [];
+        const altSentences = (Array.isArray(ap.accepted_sentences) && ap.accepted_sentences.length > 0)
+          ? ap.accepted_sentences
+          : (Array.isArray(ap.accepted_arrangements)
+            ? ap.accepted_arrangements.map(a => a && a.sentence).filter(Boolean)
+            : []);
         return `
           <div style="margin-bottom: 10px;">
             <label class="form-label" style="font-size: 12.5px;">🧩 Câu tiếng Trung đáp án hoàn chỉnh (có thể dùng "/" hoặc khoảng trắng để tự tách mảnh) *</label>
@@ -336,7 +341,7 @@ window.AdminLessonReview = (function () {
               <button type="button" class="btn btn-outline btn-sm lr-ed-wo-add-tok" data-qidx="${qIdx}" data-kind="correct" style="height: 32px; font-size: 12px;">➕ Thêm mảnh</button>
             </div>
           </div>
-          <div>
+          <div style="margin-bottom: 10px;">
             <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 5px;">Mảnh gây nhiễu (tuỳ chọn):</div>
             <div class="lr-ed-token-list">
               ${distractors.map((tk, tIdx) => `
@@ -350,6 +355,10 @@ window.AdminLessonReview = (function () {
               <input type="text" class="form-control lr-ed-wo-new-dist" data-qidx="${qIdx}" placeholder="Thêm mảnh gây nhiễu..." style="max-width: 200px; height: 32px; font-size: 12.5px;">
               <button type="button" class="btn btn-outline btn-sm lr-ed-wo-add-tok" data-qidx="${qIdx}" data-kind="distractor" style="height: 32px; font-size: 12px;">➕ Thêm nhiễu</button>
             </div>
+          </div>
+          <div>
+            <label class="form-label" style="font-size: 12px; color: var(--text-muted); margin-bottom: 4px;">Các cách sắp xếp đúng khác (tuỳ chọn — mỗi câu 1 dòng, dùng cùng các mảnh từ ở trên):</label>
+            <textarea class="form-control lr-ed-wo-alt-sentences" data-qidx="${qIdx}" rows="2" placeholder="Ví dụ (mỗi dòng 1 câu đúng khác):&#10;今天 / 我 / 去 / 学校&#10;今天我去学校" style="font-size: 13.5px; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;">${esc(altSentences.join('\n'))}</textarea>
           </div>
         `;
       }
@@ -997,7 +1006,12 @@ window.AdminLessonReview = (function () {
     listEl.querySelectorAll('.lr-ed-wo-sentence').forEach(inp => {
       inp.addEventListener('input', () => {
         const q = state.questions[parseInt(inp.dataset.qidx, 10)];
-        if (q) { q.answer_payload.correct_sentence = inp.value; setDirty(true); }
+        if (q) {
+          if (!q.answer_payload) q.answer_payload = {};
+          q.answer_payload.correct_sentence = inp.value;
+          delete q.answer_payload.accepted_arrangements;
+          setDirty(true);
+        }
       });
     });
     listEl.querySelectorAll('.lr-ed-wo-split').forEach(btn => {
@@ -1011,6 +1025,7 @@ window.AdminLessonReview = (function () {
           return;
         }
         q.answer_payload.tokens = parts.map((txt, idx) => ({ id: `T${idx + 1}`, text: txt }));
+        delete q.answer_payload.accepted_arrangements;
         setDirty(true);
         renderAllQuestionCards();
       });
@@ -1024,6 +1039,7 @@ window.AdminLessonReview = (function () {
         const inp = listEl.querySelector(kind === 'distractor' ? `.lr-ed-wo-new-dist[data-qidx="${qIdx}"]` : `.lr-ed-wo-new-tok[data-qidx="${qIdx}"]`);
         const txt = inp ? inp.value.trim() : '';
         if (!txt) return;
+        if (!q.answer_payload) q.answer_payload = {};
         if (kind === 'distractor') {
           if (!Array.isArray(q.answer_payload.distractor_tokens)) q.answer_payload.distractor_tokens = [];
           q.answer_payload.distractor_tokens.push({ id: shared.uid('D'), text: txt });
@@ -1031,6 +1047,7 @@ window.AdminLessonReview = (function () {
           if (!Array.isArray(q.answer_payload.tokens)) q.answer_payload.tokens = [];
           q.answer_payload.tokens.push({ id: shared.uid('T'), text: txt });
         }
+        delete q.answer_payload.accepted_arrangements;
         setDirty(true);
         renderAllQuestionCards();
       });
@@ -1042,13 +1059,25 @@ window.AdminLessonReview = (function () {
         const tIdx = parseInt(btn.dataset.tidx, 10);
         const q = state.questions[qIdx];
         if (!q) return;
+        if (!q.answer_payload) q.answer_payload = {};
         if (kind === 'distractor' && Array.isArray(q.answer_payload.distractor_tokens)) {
           q.answer_payload.distractor_tokens.splice(tIdx, 1);
         } else if (Array.isArray(q.answer_payload.tokens)) {
           q.answer_payload.tokens.splice(tIdx, 1);
         }
+        delete q.answer_payload.accepted_arrangements;
         setDirty(true);
         renderAllQuestionCards();
+      });
+    });
+    listEl.querySelectorAll('.lr-ed-wo-alt-sentences').forEach(ta => {
+      ta.addEventListener('input', () => {
+        const q = state.questions[parseInt(ta.dataset.qidx, 10)];
+        if (!q) return;
+        if (!q.answer_payload) q.answer_payload = {};
+        q.answer_payload.accepted_sentences = ta.value.split('\n').map(x => x.trim()).filter(Boolean);
+        delete q.answer_payload.accepted_arrangements;
+        setDirty(true);
       });
     });
 
