@@ -2133,7 +2133,7 @@ window.StudentCustomAssignment = (function () {
                   : `<strong>${shared.escapeHtml(rightAns)}</strong>`;
                 return `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">${label} ${inner}</div>`;
               }
-              return rightAns ? `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">Đáp án đúng: <strong>${shared.escapeHtml(rightAns)}</strong></div>` : '';
+              return rightAns ? `<div style="font-size: 13px; color: var(--success); margin-top: 3px;">Đáp án đúng: <strong class="tn-prewrap">${shared.escapeHtml(rightAns)}</strong></div>` : '';
             })();
 
             return `
@@ -2146,8 +2146,8 @@ window.StudentCustomAssignment = (function () {
                   </div>
                   ${stBadge}
                 </div>
-                <div style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
-                <div style="font-size: 13px; color: var(--text-main);">Câu trả lời của bạn: <strong>${shared.escapeHtml(yourAns)}</strong></div>
+                <div class="tn-prewrap" style="font-weight: 700; font-size: 14px; color: var(--text-main); margin-bottom: 6px;">${shared.escapeHtml(it.prompt_text)}</div>
+                <div style="font-size: 13px; color: var(--text-main);">Câu trả lời của bạn: <strong class="tn-prewrap">${shared.escapeHtml(yourAns)}</strong></div>
                 ${woRightHtml}
                 ${exp ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px;">💡 ${shared.escapeHtml(exp)}</div>` : ''}
                 ${teacherNoteHtml}
