@@ -2581,14 +2581,20 @@
                 const ansHtml = (it.question_type === 'word_order' && woList.length >= 2)
                   ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Các đáp án chuẩn (${woList.length} cách):</strong><ul class="ca-wo-multi-answers lr-wo-multi-answers">${woList.map((s, idx) => `<li class="ca-wo-multi-answer-item"><span class="ca-wo-alt-idx">Cách ${idx + 1}:</span> <strong>${escapeHtml(s)}</strong></li>`).join('')}</ul></div>`
                   : (corrText ? `<div style="font-size: 12.5px; color: var(--text-muted);"><strong>Đáp án chuẩn:</strong> ${escapeHtml(corrText)}</div>` : '');
+                const aiFb = safeStr(it.ai_feedback || it.teacher_feedback, '').trim();
+                const hasPartialXp = !it.is_correct && Number(it.xp_earned || 0) > 0;
+                const itemStatusLabel = it.is_correct
+                  ? `✅ Đúng (+${it.xp_earned || 0} XP)`
+                  : (hasPartialXp ? `🌓 Gần đúng (+${it.xp_earned || 0} XP)` : '❌ Chưa đúng');
                 return `
-                  <div class="lr-breakdown-item ${it.is_correct ? 'is-right' : 'is-wrong'}">
+                  <div class="lr-breakdown-item ${it.is_correct ? 'is-right' : (hasPartialXp ? 'is-right' : 'is-wrong')}">
                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
                       <strong style="font-size: 13.5px;">Câu ${origNum} · ${tMeta.icon} ${tMeta.shortLabel}</strong>
-                      <span style="font-size: 12.5px; font-weight: 700;">${it.is_correct ? `✅ Đúng (+${it.xp_earned || 0} XP)` : '❌ Chưa đúng'}</span>
+                      <span style="font-size: 12.5px; font-weight: 700;">${itemStatusLabel}</span>
                     </div>
-                    <div style="font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${escapeHtml(it.prompt_text)}</div>
+                    <div class="tn-prewrap" style="font-size: 13.5px; color: var(--text-main); margin-bottom: 6px;">${escapeHtml(it.prompt_text)}</div>
                     ${ansHtml}
+                    ${aiFb ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--primary); font-weight: 600; margin-top: 4px;">${escapeHtml(aiFb)}</div>` : ''}
                     ${expl ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--text-muted); margin-top: 3px;">💡 ${escapeHtml(expl)}</div>` : ''}
                   </div>
                 `;
@@ -2809,6 +2815,55 @@
           if (!res || typeof res !== 'object') {
             throw new Error('Không nhận được kết quả chấm điểm từ máy chủ.');
           }
+
+          // Tự động gọi AI chấm lại các câu dịch bài ôn bị 0 XP dù học viên có gõ (Cách A)
+          const pendingLrTrans = Array.isArray(res.items)
+            ? res.items.filter(it => {
+              if (!it || it.question_type !== 'translation') return false;
+              if (it.is_correct === true || Number(it.xp_earned || 0) > 0) return false;
+              const resp = (it.student_response && typeof it.student_response === 'object') ? it.student_response : {};
+              return typeof resp.text === 'string' && resp.text.trim().length > 0;
+            })
+            : [];
+
+          if (
+            pendingLrTrans.length > 0
+            && lessonId
+            && window.Student && typeof window.Student.autoGradeStudentTranslations === 'function'
+          ) {
+            rootEl.querySelectorAll('.lr-btn-submit-all').forEach(b => {
+              b.textContent = `🤖 AI đang chấm ${pendingLrTrans.length} câu dịch...`;
+            });
+            const aiLrRes = await window.Student.autoGradeStudentTranslations({
+              sourceScope: 'lesson_review',
+              lessonId
+            });
+            if (aiLrRes && Number(aiLrRes.applied_count || 0) > 0) {
+              const appliedByQid = new Map();
+              (Array.isArray(aiLrRes.grades_applied) ? aiLrRes.grades_applied : []).forEach(g => {
+                if (g && g.question_id) appliedByQid.set(g.question_id, g);
+              });
+              res.items = res.items.map(it => {
+                const g = it && appliedByQid.get(it.question_id);
+                if (!g) return it;
+                return {
+                  ...it,
+                  is_correct: Boolean(g.is_correct),
+                  xp_earned: Number(g.xp_earned || 0),
+                  ai_feedback: g.reason_vi ? `🤖 AI chấm: ${g.reason_vi}` : ''
+                };
+              });
+              if (Number.isFinite(Number(aiLrRes.score_percent))) res.score_percent = Number(aiLrRes.score_percent);
+              if (Number.isFinite(Number(aiLrRes.best_score_percent))) res.best_score_percent = Number(aiLrRes.best_score_percent);
+              if (typeof aiLrRes.is_passed === 'boolean') res.is_passed = aiLrRes.is_passed;
+              if (Number.isFinite(Number(aiLrRes.correct_count))) res.correct_count = Number(aiLrRes.correct_count);
+              if (Number.isFinite(Number(aiLrRes.run_xp_earned))) res.run_xp_earned = Number(aiLrRes.run_xp_earned);
+              if (Number.isFinite(Number(aiLrRes.xp_awarded_total))) res.xp_awarded_total = Number(aiLrRes.xp_awarded_total);
+              const deltaXp = Number(aiLrRes.xp_awarded_delta || 0);
+              if (deltaXp > 0) res.xp_awarded = Number(res.xp_awarded || 0) + deltaXp;
+            }
+          }
+
           const nowIso = res.submitted_at || new Date().toISOString();
           currentProgress = {
             is_completed: true,

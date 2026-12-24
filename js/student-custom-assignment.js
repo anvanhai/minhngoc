@@ -1866,7 +1866,48 @@ window.StudentCustomAssignment = (function () {
 
       try {
         clearActiveTimer();
-        const result = await window.Student.submitCustomAssignmentAttempt(attemptId, answers);
+        let result = await window.Student.submitCustomAssignmentAttempt(attemptId, answers);
+
+        // Tự động gọi AI chấm lại các câu dịch gần đúng / đồng nghĩa (nếu có câu dịch bị 0đ dù học viên có gõ)
+        const pendingAiTrans = Array.isArray(result && result.items)
+          ? result.items.filter(it => {
+            if (!it || it.question_type !== 'translation') return false;
+            if (it.needs_manual_grading) return false;
+            if (it.is_correct === true || Number(it.points_earned || 0) > 0) return false;
+            const resp = (it.response_payload && typeof it.response_payload === 'object') ? it.response_payload : {};
+            return typeof resp.text === 'string' && resp.text.trim().length > 0;
+          })
+          : [];
+
+        if (
+          pendingAiTrans.length > 0
+          && result && result.attempt && result.attempt.id
+          && window.Student && typeof window.Student.autoGradeStudentTranslations === 'function'
+        ) {
+          if (submitBtn) {
+            submitBtn.textContent = `🤖 AI đang chấm ${pendingAiTrans.length} câu dịch...`;
+          }
+          const aiRes = await window.Student.autoGradeStudentTranslations({
+            sourceScope: 'custom_assignment',
+            attemptId: result.attempt.id
+          });
+          if (aiRes && Number(aiRes.applied_count || 0) > 0) {
+            try {
+              const refreshed = await window.Student.getCustomAttemptResult(result.attempt.id);
+              if (refreshed && typeof refreshed === 'object') {
+                const prevXp = Number(result.xp_awarded || 0);
+                const deltaXp = Number(aiRes.xp_awarded_delta || 0);
+                result = {
+                  ...refreshed,
+                  xp_awarded: prevXp + deltaXp
+                };
+              }
+            } catch (refreshErr) {
+              console.warn('Không tải lại được kết quả sau khi AI chấm:', refreshErr);
+            }
+          }
+        }
+
         registerAudioCleanup();
         if (window.StudyTimer) {
           await window.StudyTimer.popActivity({ expectedActivity: 'assignment_custom', flush: true });
@@ -2061,10 +2102,13 @@ window.StudentCustomAssignment = (function () {
               ? `<span class="corr-badge-pill">✏️ Cô đã sửa</span>`
               : '';
             const cleanTeacherNote = shared.safeStr(it.teacher_feedback || (corr && corr.note) || '', '').trim();
+            const isAiNote = cleanTeacherNote.startsWith('🤖');
             const teacherNoteHtml = cleanTeacherNote
               ? (hasCorr
                 ? `<div class="corr-teacher-note-box tn-prewrap"><span class="corr-teacher-note-label">✏️ Cô ghi:</span> <span class="corr-teacher-note-text">${shared.escapeHtml(cleanTeacherNote)}</span></div>`
-                : `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--primary); margin-top: 6px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(cleanTeacherNote)}</div>`)
+                : (isAiNote
+                  ? `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--primary); margin-top: 6px; font-weight: 600;">${shared.escapeHtml(cleanTeacherNote)}</div>`
+                  : `<div class="tn-prewrap" style="font-size: 12.5px; color: var(--primary); margin-top: 6px;">💬 Nhận xét của giáo viên: ${shared.escapeHtml(cleanTeacherNote)}</div>`))
               : '';
 
             let stBadge = '<span class="import-badge-pill is-warn">⏳ Chờ chấm</span>';
@@ -2072,6 +2116,8 @@ window.StudentCustomAssignment = (function () {
               stBadge = `<span class="import-badge-pill is-highlight">✅ ${isDict ? 'Chính xác 100%' : 'Đúng'} (+${it.points_earned}đ)</span>`;
             } else if (isDict && Number(it.points_earned || 0) > 0) {
               stBadge = `<span class="import-badge-pill is-warn">🟡 Chính xác ${accPct ?? 0}% (${it.points_earned}/${it.points}đ)</span>`;
+            } else if (Number(it.points_earned || 0) > 0) {
+              stBadge = `<span class="import-badge-pill is-warn">🌓 Gần đúng (+${it.points_earned}/${it.points}đ)</span>`;
             } else if (it.is_correct === false) {
               stBadge = `<span class="import-badge-pill" style="background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border);">❌ ${isDict && accPct !== null ? `Sai · ${accPct}%` : 'Sai'} (${it.points_earned}/${it.points}đ)</span>`;
             }

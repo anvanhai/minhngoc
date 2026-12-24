@@ -1511,6 +1511,53 @@ window.Student = (function () {
     return data;
   }
 
+  /**
+   * Gọi AI tự động chấm các câu dịch gần đúng / đồng nghĩa ngay sau khi học viên nộp bài (Cách A).
+   * Luôn an toàn: có timeout 15 giây, không bao giờ ném lỗi làm hỏng màn hình kết quả nếu AI bận.
+   */
+  async function autoGradeStudentTranslations({ sourceScope, attemptId = null, lessonId = null } = {}) {
+    try {
+      const db = getDb();
+      if (!db || !sourceScope) return null;
+
+      const { data: sessData, error: sessErr } = await db.auth.getSession();
+      const token = sessData && sessData.session && sessData.session.access_token;
+      if (sessErr || !token) return null;
+
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 15000) : null;
+
+      try {
+        const res = await fetch('/api/ai-grade-translation', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          signal: controller ? controller.signal : undefined,
+          body: JSON.stringify({
+            mode: 'student_auto',
+            source_scope: sourceScope,
+            attempt_id: attemptId || null,
+            lesson_id: lessonId || null
+          })
+        });
+        if (!res.ok) {
+          let errBody = null;
+          try { errBody = await res.json(); } catch (_) {}
+          console.warn('AI tự chấm câu dịch không phản hồi thành công:', res.status, errBody);
+          return null;
+        }
+        return await res.json();
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch (err) {
+      console.warn('Bỏ qua AI tự chấm câu dịch do lỗi mạng/timeout:', err);
+      return null;
+    }
+  }
+
   return {
     getActiveClass,
     getCurriculumRoadmap,
@@ -1574,6 +1621,8 @@ window.Student = (function () {
     // Xem lại giáo trình lớp cũ
     getMyPastCurricula,
     getPastCurriculumLessons,
-    getPastLessonContent
+    getPastLessonContent,
+    // AI tự động chấm câu dịch sau khi nộp bài (Cách A)
+    autoGradeStudentTranslations
   };
 })();

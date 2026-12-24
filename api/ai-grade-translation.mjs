@@ -15,9 +15,9 @@ const ALLOWED_SCOPES = new Set(['custom_assignment', 'lesson_review']);
 const ALLOWED_VERDICTS = new Set(['exact_meaning', 'nearly_correct', 'partial', 'incorrect']);
 
 const SYSTEM_INSTRUCTION = [
-  'Bạn là trợ lý chấm câu dịch Trung-Việt cho giáo viên HSK.',
-  'Đánh giá bản dịch học viên so với đề bài và đáp án chuẩn theo nghĩa thực tế:',
-  '- r=1, v="exact_meaning": đúng nghĩa hoàn toàn (chấp nhận từ đồng nghĩa tự nhiên, khác cách xưng hô nhẹ hoặc dấu câu).',
+  'Bạn là trợ lý chấm câu dịch Trung-Việt cho giáo viên và học viên HSK.',
+  'Đánh giá bản dịch học viên so với đề bài và đáp án chuẩn theo nghĩa thực tế (ưu tiên truyền đạt đúng ý, không chấm máy móc từng chữ):',
+  '- r=1, v="exact_meaning": đúng nghĩa hoàn toàn hoặc tương đương tự nhiên (chấp nhận từ đồng nghĩa như 非常/很, 觉得/认为, cách xưng hô nhẹ, dấu câu).',
   '- r=0.75, v="nearly_correct": gần đúng, chỉ sai nhẹ 1 từ/lượng từ/trợ từ/chính tả nhỏ nhưng giữ nguyên ý chính.',
   '- r=0.5, v="partial": đúng khoảng nửa ý hoặc mắc lỗi ngữ pháp/từ vựng vừa.',
   '- r=0.25, v="partial": chỉ đúng 1 phần nhỏ.',
@@ -276,7 +276,184 @@ export async function handleGradeRequest(request, deps = {}) {
     return jsonResponse({ error: 'Phạm vi bài cần chấm (source_scope) không hợp lệ.' }, 400);
   }
 
+  const mode = String((body && body.mode) || 'teacher_suggest').trim();
   const pointsMode = sourceScope === 'lesson_review' ? 'integer' : 'half_step';
+
+  // =========================================================================
+  // CHẾ ĐỘ A: HỌC VIÊN VỪA NỘP BÀI -> AI TỰ ĐỘNG CHẤM CÂU DỊCH GẦN ĐÚNG / ĐỒNG NGHĨA
+  // =========================================================================
+  if (mode === 'student_auto') {
+    const attemptId = body && body.attempt_id ? String(body.attempt_id).trim() : null;
+    const lessonId = body && body.lesson_id ? String(body.lesson_id).trim() : null;
+
+    if (sourceScope === 'custom_assignment' && !attemptId) {
+      return jsonResponse({ error: 'Thiếu mã lượt làm bài (attempt_id).' }, 400);
+    }
+    if (sourceScope === 'lesson_review' && !lessonId) {
+      return jsonResponse({ error: 'Thiếu mã bài học (lesson_id).' }, 400);
+    }
+
+    // 1. Lấy các câu dịch cần chấm trực tiếp từ DB (đảm bảo học viên không thể sửa đề/đáp án)
+    const pendingRes = await callSupabaseRpc(fetchImpl, supaUrl, supaAnonKey, jwt, 'get_student_pending_ai_translations', {
+      p_source_scope: sourceScope,
+      p_attempt_id: attemptId,
+      p_lesson_id: lessonId
+    });
+
+    if (!pendingRes.ok) {
+      const code = String((pendingRes.data && pendingRes.data.code) || '');
+      const msg = String((pendingRes.data && pendingRes.data.message) || '');
+      if (pendingRes.status === 401 || msg.includes('Yêu cầu đăng nhập')) {
+        return jsonResponse({ error: 'Phiên đăng nhập đã hết hạn.' }, 401);
+      }
+      if (pendingRes.status === 403 || msg.includes('Không có quyền')) {
+        return jsonResponse({ error: 'Không có quyền chấm lượt làm bài này.' }, 403);
+      }
+      if (code === 'PGRST202' || msg.includes('get_student_pending_ai_translations')) {
+        return jsonResponse({ error: 'Chưa chạy file supabase/54_ai_auto_grade_translations.sql trên Supabase.' }, 503);
+      }
+      console.error('Lỗi get_student_pending_ai_translations:', pendingRes.status, pendingRes.data);
+      return jsonResponse({ error: 'Không tải được câu dịch cần AI chấm.' }, 502);
+    }
+
+    const pendingRaw = (pendingRes.data && Array.isArray(pendingRes.data.items)) ? pendingRes.data.items : [];
+    if (pendingRaw.length === 0) {
+      return jsonResponse({
+        applied_count: 0,
+        results: [],
+        model,
+        stats: { total: 0, cache_hits: 0, ai_called: 0 }
+      }, 200);
+    }
+
+    const cleanItems = pendingRaw.slice(0, MAX_ITEMS_PER_REQUEST).map((it, idx) => {
+      const obj = {
+        idx,
+        question_id: String((it && it.question_id) || '').trim(),
+        prompt_text: String((it && it.prompt_text) || '').trim().slice(0, 600),
+        direction: String((it && it.direction) || 'vi_to_zh').trim() === 'zh_to_vi' ? 'zh_to_vi' : 'vi_to_zh',
+        accepted_answers: Array.isArray(it && it.accepted_answers)
+          ? it.accepted_answers.map(x => String(x || '').trim().slice(0, 400)).filter(Boolean).slice(0, 6)
+          : [],
+        student_answer: String((it && it.student_answer) || '').trim().slice(0, 600),
+        max_points: (Number.isFinite(Number(it && it.max_points)) && Number(it.max_points) > 0) ? Number(it.max_points) : 1
+      };
+      obj.answer_hash = computeAnswerHash(obj);
+      return obj;
+    });
+
+    // 2. Đọc cache từ Supabase (0 token nếu có học viên khác đã dịch giống hệt)
+    let cacheHitsMap = {};
+    const lookupPayload = cleanItems
+      .filter(it => it.question_id)
+      .map(it => ({ question_id: it.question_id, answer_hash: it.answer_hash }));
+    const cacheLookupRes = await callSupabaseRpc(fetchImpl, supaUrl, supaAnonKey, jwt, 'lookup_ai_translation_cache_for_student', {
+      p_source_scope: sourceScope,
+      p_items: lookupPayload
+    });
+    if (cacheLookupRes.ok && cacheLookupRes.data && cacheLookupRes.data.hits && typeof cacheLookupRes.data.hits === 'object') {
+      cacheHitsMap = cacheLookupRes.data.hits;
+    }
+
+    const gradesByIdx = new Map();
+    const toCallGemini = [];
+    let cacheHitsCount = 0;
+
+    for (const item of cleanItems) {
+      const hit = cacheHitsMap[`${item.question_id}:${item.answer_hash}`];
+      if (hit) {
+        cacheHitsCount += 1;
+        const ratio = quantizeScoreRatio(hit.score_ratio);
+        gradesByIdx.set(item.idx, {
+          question_id: item.question_id,
+          answer_hash: item.answer_hash,
+          score_ratio: ratio,
+          suggested_points: computeSuggestedPoints(item.max_points, ratio, pointsMode),
+          max_points: item.max_points,
+          verdict: normalizeVerdict(hit.verdict, ratio),
+          reason_vi: String(hit.reason_vi || '').trim() || 'Đã chấm theo bộ nhớ đệm AI.',
+          from_cache: true
+        });
+      } else {
+        toCallGemini.push(item);
+      }
+    }
+
+    let usage = null;
+    if (toCallGemini.length > 0) {
+      try {
+        const aiRes = await callGeminiInteractions(fetchImpl, geminiKey, model, toCallGemini);
+        usage = aiRes.usage;
+        const byOneBasedIndex = new Map();
+        aiRes.items.forEach(entry => {
+          if (!entry || typeof entry !== 'object') return;
+          const pos = parseInt(entry.i, 10);
+          if (Number.isInteger(pos) && pos >= 1 && pos <= toCallGemini.length) {
+            byOneBasedIndex.set(pos, entry);
+          }
+        });
+        toCallGemini.forEach((item, bIdx) => {
+          const entry = byOneBasedIndex.get(bIdx + 1) || aiRes.items[bIdx] || null;
+          const ratio = entry ? quantizeScoreRatio(entry.r) : 0;
+          const verdict = entry ? normalizeVerdict(entry.v, ratio) : 'incorrect';
+          const reasonVi = (entry && typeof entry.n === 'string' && entry.n.trim())
+            ? entry.n.trim().slice(0, 260)
+            : 'Chưa khớp sát nghĩa.';
+          gradesByIdx.set(item.idx, {
+            question_id: item.question_id,
+            answer_hash: item.answer_hash,
+            score_ratio: ratio,
+            suggested_points: computeSuggestedPoints(item.max_points, ratio, pointsMode),
+            max_points: item.max_points,
+            verdict,
+            reason_vi: reasonVi,
+            from_cache: false
+          });
+        });
+      } catch (aiErr) {
+        console.error('Lỗi Gemini tự chấm câu dịch học viên:', aiErr);
+        return jsonResponse({ error: 'AI tạm thời bận, điểm tạm giữ theo so khớp cơ bản.' }, 502);
+      }
+    }
+
+    const orderedGrades = cleanItems.map(it => gradesByIdx.get(it.idx)).filter(Boolean);
+
+    // 3. Lưu điểm AI chấm + cập nhật tổng điểm / XP + ghi cache trong 1 RPC
+    const applyRes = await callSupabaseRpc(fetchImpl, supaUrl, supaAnonKey, jwt, 'apply_student_ai_translation_grades', {
+      p_source_scope: sourceScope,
+      p_attempt_id: attemptId,
+      p_lesson_id: lessonId,
+      p_grades: orderedGrades.map(g => ({
+        question_id: g.question_id,
+        answer_hash: g.answer_hash,
+        score_ratio: g.score_ratio,
+        verdict: g.verdict,
+        reason_vi: g.reason_vi
+      })),
+      p_model_name: model
+    });
+
+    if (!applyRes.ok) {
+      console.error('Lỗi apply_student_ai_translation_grades:', applyRes.status, applyRes.data);
+      return jsonResponse({ error: 'Không lưu được kết quả AI chấm tự động.' }, 502);
+    }
+
+    return jsonResponse({
+      ...(applyRes.data && typeof applyRes.data === 'object' ? applyRes.data : {}),
+      results: orderedGrades.map(({ answer_hash, ...pub }) => pub),
+      model,
+      stats: {
+        total: cleanItems.length,
+        cache_hits: cacheHitsCount,
+        ai_called: toCallGemini.length,
+        usage
+      }
+    }, 200);
+  }
+
+  // =========================================================================
+  // CHẾ ĐỘ B: GIÁO VIÊN BẤM RÀ SOÁT GỢI Ý TRONG HỘP THOẠI CHẤM BÀI
+  // =========================================================================
   const rawItems = Array.isArray(body && body.items) ? body.items : [];
   if (rawItems.length === 0) {
     return jsonResponse({ error: 'Không có câu dịch nào cần AI rà soát.' }, 400);
