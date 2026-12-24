@@ -244,7 +244,20 @@ document.addEventListener('DOMContentLoaded', async function () {
             : 'Chưa rõ';
 
           const isGraded = (rec.status === 'graded');
+          const isLateRec = Boolean(
+            rec.is_late
+            || (rec.assignment && rec.assignment.due_date && rec.created_at && new Date(rec.created_at) > new Date(rec.assignment.due_date))
+          );
+          const latePenaltyPct = Number(rec.late_penalty_percent || (isLateRec ? 50 : 0));
+          const supplementCount = Number(rec.supplement_count || 0);
           const currentScore = (rec.score !== null && rec.score !== undefined) ? rec.score : '';
+          // Khi chấm lại bài nộp muộn, hiển thị lại điểm gốc (raw_score) trong ô nhập để không bị trừ 50% hai lần
+          const inputPrefillScore = (isLateRec && rec.raw_score !== null && rec.raw_score !== undefined)
+            ? rec.raw_score
+            : currentScore;
+          const previewFinalScore = (isLateRec && inputPrefillScore !== '' && !Number.isNaN(Number(inputPrefillScore)))
+            ? Math.round(Number(inputPrefillScore) * 0.5)
+            : null;
           const currentComment = rec.teacher_comment || '';
           const takes = Array.isArray(rec.recordings) ? rec.recordings.filter(t => t && typeof t === 'object') : [];
           const normalizedVoices = typeof window.normalizeFeedbackAudiosList === 'function'
@@ -270,6 +283,8 @@ document.addEventListener('DOMContentLoaded', async function () {
                   <span class="badge-status ${isGraded ? 'badge-ongoing' : 'badge-paused'}">
                     ${isGraded ? '🟢 Đã chấm' : '🟡 Chờ chấm'}
                   </span>
+                  ${isLateRec ? `<span class="late-penalty-pill">⏰ Nộp muộn (-${latePenaltyPct}% điểm)</span>` : ''}
+                  ${supplementCount > 0 ? `<span class="spk-supplement-pill">➕ Có ${supplementCount} bản ghi bù</span>` : ''}
                 </div>
                 <div style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
                   Lớp: <strong>${escapeHtml(className)}</strong> · Bài: <strong>${escapeHtml(assignTitle)}</strong> · Nộp lúc: ${escapeHtml(submittedDate)}
@@ -320,6 +335,7 @@ document.addEventListener('DOMContentLoaded', async function () {
                       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
                         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                           <strong style="font-size: 13px; color: var(--text-main);">Bản ghi ${takePos}</strong>
+                          ${take.is_supplement ? '<span class="spk-supplement-pill">➕ Nộp bù</span>' : ''}
                           ${takeDur > 0 ? `
                             <span style="font-size: 11px; background: rgba(59, 130, 246, 0.15); color: var(--primary); padding: 2px 6px; border-radius: 4px; font-weight: 600;">
                               ${formatDuration(takeDur)}
@@ -359,11 +375,18 @@ document.addEventListener('DOMContentLoaded', async function () {
             </div>
 
             <!-- Form chấm điểm & nhận xét (Hỗ trợ cả Chữ & Giọng nói) -->
-            <form class="form-grade-recording" data-id="${safeRecId}" data-is-graded="${isGraded ? '1' : '0'}" data-orig-score="${isGraded ? escapeHtml(currentScore) : ''}" data-orig-comment="${escapeHtml(currentComment)}" data-has-voice="${normalizedVoices.length > 0 ? '1' : '0'}">
+            <form class="form-grade-recording" data-id="${safeRecId}" data-is-graded="${isGraded ? '1' : '0'}" data-is-late="${isLateRec ? '1' : '0'}" data-orig-score="${isGraded ? escapeHtml(inputPrefillScore) : ''}" data-orig-comment="${escapeHtml(currentComment)}" data-has-voice="${normalizedVoices.length > 0 ? '1' : '0'}">
               <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: start;">
                 <div class="form-group" style="margin-bottom: 0;">
-                  <label class="form-label" style="font-size: 12px; font-weight: 700;">Điểm số (0 - 100) *</label>
-                  <input type="number" min="0" max="100" class="form-control input-score" required value="${escapeHtml(currentScore)}" placeholder="Ví dụ: 85" style="font-weight: 700; font-size: 16px;">
+                  <label class="form-label" style="font-size: 12px; font-weight: 700;">${isLateRec ? 'Điểm gốc (0 - 100 · tự trừ 50%) *' : 'Điểm số (0 - 100) *'}</label>
+                  <input type="number" min="0" max="100" class="form-control input-score" required value="${escapeHtml(inputPrefillScore)}" placeholder="Ví dụ: 85" style="font-weight: 700; font-size: 16px;">
+                  ${isLateRec ? `
+                    <div class="late-grade-preview" id="late-grade-preview-${safeRecId}">
+                      ${previewFinalScore !== null
+                        ? `⏰ Nộp muộn (-50%) → Học viên nhận: <strong>${previewFinalScore}/100</strong>`
+                        : '⏰ Nộp muộn: hệ thống sẽ tự trừ 50% điểm gốc khi lưu.'}
+                    </div>
+                  ` : ''}
                 </div>
 
                 <div class="form-group" style="margin-bottom: 0;">
@@ -1149,6 +1172,21 @@ document.addEventListener('DOMContentLoaded', async function () {
       }
 
       document.querySelectorAll('.form-grade-recording').forEach(form => {
+        if (form.dataset.isLate === '1') {
+          const scoreInp = form.querySelector('.input-score');
+          const previewBox = document.getElementById(`late-grade-preview-${form.dataset.id}`);
+          if (scoreInp && previewBox) {
+            scoreInp.addEventListener('input', () => {
+              const rawVal = parseInt(scoreInp.value, 10);
+              if (Number.isFinite(rawVal) && rawVal >= 0 && rawVal <= 100) {
+                const fin = Math.round(rawVal * 0.5);
+                previewBox.innerHTML = `⏰ Nộp muộn (-50%) → Học viên nhận: <strong>${fin}/100</strong>`;
+              } else {
+                previewBox.textContent = '⏰ Nộp muộn: hệ thống sẽ tự trừ 50% điểm gốc khi lưu.';
+              }
+            });
+          }
+        }
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const recId = form.dataset.id;
@@ -1367,15 +1405,19 @@ document.addEventListener('DOMContentLoaded', async function () {
             const changesCount = (res && Number.isFinite(Number(res.changes_count))) ? Number(res.changes_count) : 0;
             const voiceSavedCount = feedbackAudiosPayload.length;
             const voiceSuffix = voiceSavedCount > 0 ? ` · ${voiceSavedCount} lời nhận xét giọng nói` : '';
+            const finalScoreOut = (res && res.score !== undefined && res.score !== null) ? Number(res.score) : score;
+            const lateScoreSummary = (res && res.is_late)
+              ? `${finalScoreOut}/100 (gốc ${res.raw_score ?? score} · -50% nộp muộn)`
+              : `${finalScoreOut}/100`;
             let summaryMsg = '';
             if (!sendNotification) {
-              summaryMsg = `Đã lưu điểm ${score}/100${voiceSuffix}${xpBonus} (không gửi thông báo cho học viên).`;
+              summaryMsg = `Đã lưu điểm ${lateScoreSummary}${voiceSuffix}${xpBonus} (không gửi thông báo cho học viên).`;
             } else if (changesCount > 0 && res && res.notification_sent !== false) {
-              summaryMsg = `Đã chấm và báo cho học viên: ${changesCount} phần được sửa — Điểm: ${score}/100${voiceSuffix}${xpBonus}.`;
+              summaryMsg = `Đã chấm và báo cho học viên: ${changesCount} phần được sửa — Điểm: ${lateScoreSummary}${voiceSuffix}${xpBonus}.`;
             } else if (res && res.notification_sent === false) {
-              summaryMsg = `Đã lưu điểm ${score}/100${voiceSuffix}${xpBonus} (không có thay đổi mới nên không gửi thêm thông báo).`;
+              summaryMsg = `Đã lưu điểm ${lateScoreSummary}${voiceSuffix}${xpBonus} (không có thay đổi mới nên không gửi thêm thông báo).`;
             } else {
-              summaryMsg = `Đã chấm và gửi thông báo cho học viên — Điểm: ${score}/100${voiceSuffix}${xpBonus}.`;
+              summaryMsg = `Đã chấm và gửi thông báo cho học viên — Điểm: ${lateScoreSummary}${voiceSuffix}${xpBonus}.`;
             }
             showAlert(summaryMsg, 'success');
 

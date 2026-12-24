@@ -329,12 +329,26 @@ window.Student = (function () {
     let recByAssign = new Map();
     let feedbackAudiosBySubId = new Map();
     try {
-      const { data: recRows, error: recErr } = await db
+      let recRows = null;
+      let recErr = null;
+      const fullRecRes = await db
         .from('recording_submissions')
-        .select('id, assignment_id, status, score, audio_url, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, graded_at, created_at')
+        .select('id, assignment_id, status, score, raw_score, is_late, late_penalty_percent, supplement_count, last_supplement_at, audio_url, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, graded_at, created_at')
         .eq('student_id', studentId)
         .in('assignment_id', assignIds)
         .order('created_at', { ascending: false });
+      recRows = fullRecRes.data;
+      recErr = fullRecRes.error;
+      if (recErr && (String(recErr.code || '') === '42703' || String(recErr.message || '').includes('raw_score') || String(recErr.message || '').includes('supplement_count'))) {
+        const fbRecRes = await db
+          .from('recording_submissions')
+          .select('id, assignment_id, status, score, audio_url, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, graded_at, created_at')
+          .eq('student_id', studentId)
+          .in('assignment_id', assignIds)
+          .order('created_at', { ascending: false });
+        recRows = fbRecRes.data;
+        recErr = fbRecRes.error;
+      }
 
       if (recErr) {
         console.warn('Không thể tải bổ sung recording_submissions cho học viên:', recErr);
@@ -402,6 +416,13 @@ window.Student = (function () {
       if (rec) {
         merged.recording_id = rec.id;
         merged.audio_url = merged.audio_url || rec.audio_url || null;
+        merged.is_late = Boolean(merged.is_late || rec.is_late);
+        merged.late_penalty_percent = Number(rec.late_penalty_percent || merged.late_penalty_percent || (merged.is_late ? 50 : 0));
+        if (rec.raw_score !== null && rec.raw_score !== undefined) {
+          merged.raw_score = rec.raw_score;
+        }
+        merged.supplement_count = Number(rec.supplement_count || 0);
+        merged.last_supplement_at = rec.last_supplement_at || null;
         merged.teacher_comment = (merged.teacher_comment && String(merged.teacher_comment).trim())
           ? merged.teacher_comment
           : (rec.teacher_comment || null);
@@ -416,6 +437,8 @@ window.Student = (function () {
           merged.status = 'graded';
           if (rec.score !== null && rec.score !== undefined) merged.score = rec.score;
           merged.graded_at = merged.graded_at || rec.graded_at || null;
+        } else if (rec.status === 'submitted' && merged.supplement_count > 0) {
+          merged.status = merged.is_late ? 'late' : 'submitted';
         }
       }
 
@@ -446,7 +469,7 @@ window.Student = (function () {
     const currentUser = await window.Auth.getCurrentUser();
     const studentId = currentUser ? currentUser.user.id : null;
 
-    const { data: assignments, error } = await db
+    let { data: assignments, error } = await db
       .from('assignments')
       .select(`
         *,
@@ -454,11 +477,29 @@ window.Student = (function () {
           id, order_index, title_zh, title_vi
         ),
         submissions:assignment_submissions (
-          id, student_id, status, completed_at, score, audio_url, teacher_comment, teacher_audio_url, graded_at
+          id, student_id, status, completed_at, score, raw_score, is_late, late_penalty_percent, audio_url, teacher_comment, teacher_audio_url, graded_at
         )
       `)
       .eq('class_id', classId)
       .order('due_date', { ascending: true });
+
+    if (error && (String(error.code || '') === '42703' || String(error.message || '').includes('raw_score') || String(error.message || '').includes('is_late'))) {
+      const fbRes = await db
+        .from('assignments')
+        .select(`
+          *,
+          lesson:lessons (
+            id, order_index, title_zh, title_vi
+          ),
+          submissions:assignment_submissions (
+            id, student_id, status, completed_at, score, audio_url, teacher_comment, teacher_audio_url, graded_at
+          )
+        `)
+        .eq('class_id', classId)
+        .order('due_date', { ascending: true });
+      assignments = fbRes.data;
+      error = fbRes.error;
+    }
 
     if (error) throw error;
 
@@ -494,26 +535,38 @@ window.Student = (function () {
     const currentUser = await window.Auth.getCurrentUser();
     const studentId = currentUser ? currentUser.user.id : null;
 
-    let query = db
-      .from('assignments')
-      .select(`
-        *,
-        lesson:lessons (
-          id, order_index, title_zh, title_vi
-        ),
-        submissions:assignment_submissions (
-          id, student_id, status, completed_at, score, audio_url, teacher_comment, teacher_audio_url, graded_at
-        )
-      `)
-      .eq('lesson_id', lessonId);
+    const buildLessonAssignQuery = (includeLateCols) => {
+      const subCols = includeLateCols
+        ? 'id, student_id, status, completed_at, score, raw_score, is_late, late_penalty_percent, audio_url, teacher_comment, teacher_audio_url, graded_at'
+        : 'id, student_id, status, completed_at, score, audio_url, teacher_comment, teacher_audio_url, graded_at';
+      let q = db
+        .from('assignments')
+        .select(`
+          *,
+          lesson:lessons (
+            id, order_index, title_zh, title_vi
+          ),
+          submissions:assignment_submissions (
+            ${subCols}
+          )
+        `)
+        .eq('lesson_id', lessonId);
 
-    if (classId) {
-      query = query.or(`class_id.eq.${classId},class_id.is.null`);
+      if (classId) {
+        q = q.or(`class_id.eq.${classId},class_id.is.null`);
+      }
+
+      return q
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true });
+    };
+
+    let { data: assignments, error } = await buildLessonAssignQuery(true);
+    if (error && (String(error.code || '') === '42703' || String(error.message || '').includes('raw_score') || String(error.message || '').includes('is_late'))) {
+      const fbRes = await buildLessonAssignQuery(false);
+      assignments = fbRes.data;
+      error = fbRes.error;
     }
-
-    const { data: assignments, error } = await query
-      .order('sort_order', { ascending: true })
-      .order('created_at', { ascending: true });
 
     if (error) {
       console.warn('Lỗi tải bài tập bài học:', error);
@@ -747,12 +800,13 @@ window.Student = (function () {
   }
 
   /**
-   * Nộp bài tập Nói & Ghi âm (hỗ trợ nhiều bản ghi âm con - takes)
+   * Nộp bài tập Nói & Ghi âm (hỗ trợ nhiều bản ghi âm con - takes và chế độ nộp bù 'append')
    * @param {string} assignmentId
    * @param {string} audioUrl - Đường dẫn bản ghi chính (hoặc bản ghi đầu tiên)
    * @param {Array<Object>} [recordings] - Danh sách các bản ghi [{position, storage_path, mime_type, duration_seconds}]
+   * @param {{ mode?: 'replace'|'append' }} [options]
    */
-  async function submitSpeakingAssignment(assignmentId, audioUrl, recordings = null) {
+  async function submitSpeakingAssignment(assignmentId, audioUrl, recordings = null, options = {}) {
     const db = getDb();
     if (!db) throw new Error('Database chưa kết nối');
 
@@ -785,6 +839,10 @@ window.Student = (function () {
     };
     if (normalizedRecordings && normalizedRecordings.length > 0) {
       payload.p_recordings = normalizedRecordings;
+    }
+    const mode = (options && options.mode === 'append') ? 'append' : 'replace';
+    if (mode === 'append') {
+      payload.p_mode = 'append';
     }
 
     const { data, error } = await db.rpc('submit_speaking_assignment', payload);

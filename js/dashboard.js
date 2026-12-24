@@ -671,52 +671,63 @@ document.addEventListener('DOMContentLoaded', async function () {
           let actionBtn = '';
           const sub = a.submission;
 
+          const isLateSub = Boolean(sub && (sub.is_late || a.userStatus === 'late'));
+          const lateHintHtml = isLateSub
+            ? ` <span class="late-penalty-pill">⏰ Muộn (-${Number(sub.late_penalty_percent || 50)}%)</span>`
+            : '';
+
           if (type === 'custom') {
             if (a.userStatus === 'graded' || a.userStatus === 'completed') {
-              statusBadge = `<span class="badge-status badge-ongoing">🟢 Đạt: ${sub ? (sub.score ?? 0) : 0}/100</span>`;
+              statusBadge = `<span class="badge-status badge-ongoing">🟢 Đạt: ${sub ? (sub.score ?? 0) : 0}/100</span>${lateHintHtml}`;
               actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-custom" data-id="${a.id}">Xem kết quả / Làm lại 🧩</button>`;
+            } else if (a.userStatus === 'late') {
+              statusBadge = `<span class="badge-status badge-paused">⏰ Nộp muộn: ${sub ? (sub.score ?? 0) : 0}/100 (-50%)</span>`;
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-custom" data-id="${a.id}">Xem / Làm bù lại 🧩</button>`;
             } else if (a.userStatus === 'submitted') {
-              statusBadge = `<span class="badge-status badge-paused">🟡 Đã nộp: ${sub ? (sub.score ?? 0) : 0}/100</span>`;
+              statusBadge = `<span class="badge-status badge-paused">🟡 Đã nộp: ${sub ? (sub.score ?? 0) : 0}/100</span>${lateHintHtml}`;
               actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-custom" data-id="${a.id}">Xem / Làm lại 🧩</button>`;
             } else if (a.isPastDue) {
-              statusBadge = '<span class="badge-status badge-completed" style="background: rgba(248, 113, 113, 0.2); color: #dc2626;">🔴 Quá hạn</span>';
-              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-custom" data-id="${a.id}">Xem thông tin 🧩</button>`;
+              statusBadge = '<span class="badge-status badge-completed" style="background: rgba(248, 113, 113, 0.2); color: #dc2626;">🔴 Quá hạn (-50% điểm)</span>';
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-custom" data-id="${a.id}" style="border-color: var(--warning); color: var(--warning);">Làm bù (-50%) 🧩</button>`;
             } else {
               statusBadge = '<span class="badge-status badge-paused" style="background: rgba(148, 163, 184, 0.2); color: var(--text-muted);">⚪ Chưa làm</span>';
               actionBtn = `<button type="button" class="btn btn-primary btn-sm btn-open-custom" data-id="${a.id}">Làm bài ngay 🧩</button>`;
             }
           } else if (a.userStatus === 'graded') {
-            statusBadge = `<span class="badge-status badge-ongoing">🟢 Đã chấm: ${sub.score}/100</span>`;
+            statusBadge = `<span class="badge-status badge-ongoing">🟢 Đã chấm: ${sub.score}/100</span>${lateHintHtml}`;
             if (type === 'speaking') {
-              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}">Xem bài nộp 🎙️</button>`;
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}">Xem / Nộp bù 🎙️</button>`;
             } else {
               actionBtn = `<span style="font-size: 13px; color: #16a34a; font-weight: 700;">+${Math.round((sub.score / 100) * (a.reward_xp || 30))} XP</span>`;
             }
           } else if (a.userStatus === 'completed' || a.userStatus === 'submitted') {
             if (type === 'speaking') {
-              statusBadge = '<span class="badge-status badge-paused">🟡 Đã nộp (Chờ cô giáo chấm)</span>';
-              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}">Xem bài nộp 🎙️</button>`;
+              const supNote = (sub && Number(sub.supplement_count || 0) > 0) ? ` · +${sub.supplement_count} bù` : '';
+              statusBadge = `<span class="badge-status badge-paused">🟡 Đã nộp${supNote} (Chờ chấm)</span>${lateHintHtml}`;
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}">Xem / Nộp bù 🎙️</button>`;
             } else {
-              statusBadge = '<span class="badge-status badge-ongoing" style="background: rgba(74, 222, 128, 0.2); color: #16a34a;">🟢 Đã hoàn thành</span>';
+              statusBadge = `<span class="badge-status badge-ongoing" style="background: rgba(74, 222, 128, 0.2); color: #16a34a;">🟢 Đã hoàn thành</span>${lateHintHtml}`;
               actionBtn = `<span style="font-size: 13px; color: #16a34a; font-weight: 600;">+${a.reward_xp || 30} XP</span>`;
             }
           } else if (a.userStatus === 'late') {
-            statusBadge = '<span class="badge-status badge-paused">🟡 Đã nộp muộn</span>';
             if (type === 'speaking') {
-              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}">Xem bài nộp 🎙️</button>`;
+              statusBadge = '<span class="badge-status badge-paused">⏰ Nộp muộn (-50% · Chờ chấm)</span>';
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}">Xem / Nộp bù 🎙️</button>`;
             } else {
-              actionBtn = `<span style="font-size: 13px; color: var(--text-muted);">Đã nộp</span>`;
+              const lateScoreTxt = (sub && sub.score !== null && sub.score !== undefined) ? `: ${sub.score}/100` : '';
+              statusBadge = `<span class="badge-status badge-paused">⏰ Nộp muộn${lateScoreTxt} (-50%)</span>`;
+              actionBtn = `<span style="font-size: 13px; color: var(--text-muted);">Đã nộp bù</span>`;
             }
           } else if (a.isPastDue) {
-            statusBadge = '<span class="badge-status badge-completed" style="background: rgba(248, 113, 113, 0.2); color: #dc2626;">🔴 Quá hạn</span>';
+            statusBadge = '<span class="badge-status badge-completed" style="background: rgba(248, 113, 113, 0.2); color: #dc2626;">🔴 Quá hạn (-50% điểm)</span>';
             if (type === 'listening') {
-              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-listening" data-id="${a.id}">Làm bù bài nghe 🎧</button>`;
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-listening" data-id="${a.id}" style="border-color: var(--warning); color: var(--warning);">Làm bù bài nghe (-50%) 🎧</button>`;
             } else if (type === 'speaking') {
-              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}">Ghi âm bù 🎙️</button>`;
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-speaking" data-id="${a.id}" style="border-color: var(--warning); color: var(--warning);">Ghi âm bù (-50%) 🎙️</button>`;
             } else if (a.lesson_id) {
-              actionBtn = `<a href="lesson.html?id=${a.lesson_id}&class_id=${activeClass.id}" class="btn btn-outline btn-sm">Làm bù</a>`;
+              actionBtn = `<a href="lesson.html?id=${a.lesson_id}&class_id=${activeClass.id}" class="btn btn-outline btn-sm" style="border-color: var(--warning); color: var(--warning);">Làm bù (-50%)</a>`;
             } else {
-              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-detail" data-id="${a.id}">Xem chi tiết 📋</button>`;
+              actionBtn = `<button type="button" class="btn btn-outline btn-sm btn-open-detail" data-id="${a.id}" style="border-color: var(--warning); color: var(--warning);">Làm bù (-50%) 📋</button>`;
             }
           } else {
             statusBadge = '<span class="badge-status badge-paused" style="background: rgba(148, 163, 184, 0.2); color: var(--text-muted);">⚪ Chưa làm</span>';
@@ -907,8 +918,10 @@ document.addEventListener('DOMContentLoaded', async function () {
       currentListeningAssign = assign;
       listeningModalTitle.textContent = `🎧 ${assign.title}`;
       listeningModalDesc.textContent = assign.description || 'Nghe đoạn audio bên dưới và trả lời các câu hỏi';
-      listeningModalAlert.className = 'alert';
-      listeningModalAlert.textContent = '';
+      listeningModalAlert.className = assign.isPastDue ? 'alert alert-warning show' : 'alert';
+      listeningModalAlert.textContent = assign.isPastDue
+        ? '⏰ Bài tập đã quá hạn — bạn vẫn có thể làm bù, nhưng điểm số sẽ bị trừ 50%.'
+        : '';
 
       // Thiết lập link audio bài nghe
       const audioUrl = assign.listening_audio_url || (assign.lesson ? assign.lesson.audio_dialogue_url : '');
@@ -969,10 +982,13 @@ document.addEventListener('DOMContentLoaded', async function () {
 
           const res = await window.Student.submitListeningAssignment(currentListeningAssign.id, answers);
 
+          const latePenaltyLine = (res && res.is_late)
+            ? `<br><span style="color: var(--warning); font-weight: 700;">⏰ Nộp muộn (-${res.late_penalty_percent || 50}%): Điểm gốc ${res.raw_score ?? res.score}/100 → Còn ${res.score}/100</span>`
+            : '';
           listeningModalAlert.className = 'alert alert-success show';
           listeningModalAlert.innerHTML = `
             🎉 <strong>Hoàn thành bài nghe!</strong><br>
-            Bạn đạt: <strong>${res.score}/100 điểm</strong> (Đúng ${res.correct_count}/${res.total_questions} câu).<br>
+            Bạn đạt: <strong>${res.score}/100 điểm</strong> (Đúng ${res.correct_count}/${res.total_questions} câu).${latePenaltyLine}<br>
             ${res.xp_awarded > 0 ? `Nhận thưởng: <strong>+${res.xp_awarded} XP</strong> ⚡` : ''}
           `;
 
@@ -1104,18 +1120,21 @@ document.addEventListener('DOMContentLoaded', async function () {
       } else {
         detailAssignStatusBox.style.background = assign.isPastDue ? 'rgba(248, 113, 113, 0.15)' : 'rgba(251, 191, 36, 0.15)';
         detailAssignStatusBox.style.color = assign.isPastDue ? '#dc2626' : '#d97706';
-        detailAssignStatusBox.innerHTML = assign.isPastDue ? '🔴 Bài tập đã quá hạn nộp.' : '⚪ Bài tập chưa hoàn thành.';
+        detailAssignStatusBox.innerHTML = assign.isPastDue
+          ? '⏰ Bài tập đã quá hạn — bạn vẫn có thể làm bù, nhưng điểm số & XP sẽ bị trừ 50%.'
+          : '⚪ Bài tập chưa hoàn thành.';
 
         if (assign.lesson_id) {
           detailAssignActionContainer.innerHTML = `
             <a href="lesson.html?id=${assign.lesson_id}&class_id=${activeClass.id}" class="btn btn-primary">
-              Vào bài học ngay 🚀
+              ${assign.isPastDue ? 'Vào làm bù (-50% điểm) 🚀' : 'Vào bài học ngay 🚀'}
             </a>
           `;
         } else {
+          const previewXp = assign.isPastDue ? Math.max(1, Math.round((assign.reward_xp || 30) * 0.5)) : (assign.reward_xp || 30);
           detailAssignActionContainer.innerHTML = `
             <button type="button" class="btn btn-primary btn-modal-confirm-complete" data-id="${assign.id}">
-              Xác nhận hoàn thành (+${assign.reward_xp || 30} XP)
+              ${assign.isPastDue ? `Xác nhận làm bù quá hạn (-50% · +${previewXp} XP)` : `Xác nhận hoàn thành (+${previewXp} XP)`}
             </button>
           `;
           detailAssignActionContainer.querySelector('.btn-modal-confirm-complete').addEventListener('click', async (e) => {
@@ -1126,9 +1145,10 @@ document.addEventListener('DOMContentLoaded', async function () {
               const res = await window.Student.completeAssignment(assign.id);
               const xpEarned = (res && res.xp_awarded) ? res.xp_awarded : 0;
               detailAssignAlert.className = 'alert alert-success show';
+              const lateNote = (res && res.is_late) ? ' (quá hạn — đã trừ 50% điểm)' : '';
               detailAssignAlert.textContent = xpEarned > 0
-                ? `🎉 Chúc mừng bạn đã hoàn thành bài tập! (+${xpEarned} XP)`
-                : '🎉 Đã ghi nhận hoàn thành bài tập!';
+                ? `🎉 Đã hoàn thành bài tập${lateNote}! (+${xpEarned} XP)`
+                : `🎉 Đã ghi nhận hoàn thành bài tập${lateNote}!`;
               await loadDashboardAssignments();
               await refreshDashboardStats(activeClass.id);
               if (xpEarned > 0 && window.XP && typeof window.XP.showXpToast === 'function') {
@@ -1153,10 +1173,55 @@ document.addEventListener('DOMContentLoaded', async function () {
       modalAssignmentDetail.classList.add('active');
     }
 
-    // Biến quản lý nhiều bản ghi âm (Takes)
+    // Biến quản lý nhiều bản ghi âm (Takes) & chế độ nộp bù ('replace' | 'append')
     let recordedTakes = [];
     let activeReplaceIndex = -1;
     let activeStream = null;
+    let speakingSubmitMode = 'replace';
+    let existingSubmittedTakesCount = 0;
+
+    function getMaxTakesAllowed() {
+      return speakingSubmitMode === 'append'
+        ? Math.max(0, 15 - existingSubmittedTakesCount)
+        : 10;
+    }
+
+    function updateSpeakingModeBanner() {
+      if (!speakingRecordWrapper) return;
+      let banner = speakingRecordWrapper.querySelector('#dash-speaking-mode-banner');
+      if (speakingSubmitMode === 'append') {
+        if (!banner) {
+          banner = document.createElement('div');
+          banner.id = 'dash-speaking-mode-banner';
+          banner.className = 'spk-supplement-banner';
+          speakingRecordWrapper.insertBefore(banner, speakingRecordWrapper.firstChild);
+        }
+        const rem = getMaxTakesAllowed();
+        banner.style.display = 'flex';
+        banner.innerHTML = `
+          <div class="spk-supplement-banner-text">
+            <strong>➕ Chế độ nộp thêm bản ghi bù:</strong> Các bản ghi cũ (${existingSubmittedTakesCount} bản) sẽ được <strong>GIỮ NGUYÊN</strong>. Bạn có thể ghi thêm tối đa <strong>${rem}</strong> bản mới.
+          </div>
+          <button type="button" class="btn btn-outline btn-sm btn-cancel-supplement-mode">Hủy nộp bù</button>
+        `;
+        const cancelBtn = banner.querySelector('.btn-cancel-supplement-mode');
+        if (cancelBtn) {
+          cancelBtn.addEventListener('click', () => {
+            if (recordedTakes.length > 0 && !confirm('Hủy các bản ghi bù vừa thu (chưa gửi)?')) return;
+            stopRecordingCleanup();
+            speakingSubmitMode = 'replace';
+            resetRecordingUi();
+            if (speakingRecordWrapper) speakingRecordWrapper.style.display = 'none';
+            if (btnSubmitSpeaking) btnSubmitSpeaking.style.display = 'none';
+            if (speakingPrevSubmissionInfo) {
+              speakingPrevSubmissionInfo.querySelectorAll('.btn-toggle-supplement, .btn-toggle-rerecord').forEach(b => { b.style.display = 'inline-flex'; });
+            }
+          });
+        }
+      } else if (banner) {
+        banner.style.display = 'none';
+      }
+    }
 
     function formatDuration(sec) {
       const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -1165,8 +1230,12 @@ document.addEventListener('DOMContentLoaded', async function () {
     }
 
     function renderTakesList() {
+      const maxAllowed = getMaxTakesAllowed();
+      const isAppend = speakingSubmitMode === 'append';
       if (takesCountBadge) {
-        takesCountBadge.textContent = `${recordedTakes.length}/10`;
+        takesCountBadge.textContent = isAppend
+          ? `+${recordedTakes.length} bù (${existingSubmittedTakesCount + recordedTakes.length}/15)`
+          : `${recordedTakes.length}/${maxAllowed}`;
       }
 
       if (recordedTakes.length === 0) {
@@ -1179,10 +1248,12 @@ document.addEventListener('DOMContentLoaded', async function () {
         if (takesMaxNotice) takesMaxNotice.style.display = 'none';
         if (btnSubmitSpeaking) {
           btnSubmitSpeaking.disabled = true;
-          btnSubmitSpeaking.textContent = '📤 Nộp bài ghi âm';
+          btnSubmitSpeaking.textContent = isAppend ? '➕ Gửi bản ghi bù' : '📤 Nộp bài ghi âm';
         }
         if (recorderStatusText && activeReplaceIndex === -1) {
-          recorderStatusText.textContent = 'Nhấn nút bên dưới để bắt đầu ghi Bản ghi 1';
+          recorderStatusText.textContent = isAppend
+            ? `Nhấn nút bên dưới để thu thêm Bản ghi bù ${existingSubmittedTakesCount + 1}`
+            : 'Nhấn nút bên dưới để bắt đầu ghi Bản ghi 1';
         }
         return;
       }
@@ -1271,15 +1342,19 @@ document.addEventListener('DOMContentLoaded', async function () {
       const total = recordedTakes.length;
       if (btnSubmitSpeaking) {
         btnSubmitSpeaking.disabled = false;
-        btnSubmitSpeaking.textContent = `📤 Nộp ${total} bản ghi`;
+        btnSubmitSpeaking.textContent = isAppend
+          ? `➕ Gửi ${total} bản ghi bù`
+          : `📤 Nộp ${total} bản ghi`;
       }
 
-      if (total >= 10) {
+      if (total >= maxAllowed) {
         if (btnAddTake) btnAddTake.style.display = 'none';
         if (takesMaxNotice) takesMaxNotice.style.display = 'block';
         if (btnStartRecord && activeReplaceIndex === -1) btnStartRecord.style.display = 'none';
         if (recorderStatusText && activeReplaceIndex === -1) {
-          recorderStatusText.textContent = 'Đã đạt tối đa 10 bản ghi. Bạn có thể nghe lại, thu lại từng bản hoặc nộp bài.';
+          recorderStatusText.textContent = isAppend
+            ? 'Đã đạt tối đa 15 bản ghi cho bài nộp này. Hãy bấm gửi bản ghi bù.'
+            : 'Đã đạt tối đa 10 bản ghi. Bạn có thể nghe lại, thu lại từng bản hoặc nộp bài.';
         }
       } else {
         if (takesMaxNotice) takesMaxNotice.style.display = 'none';
@@ -1287,7 +1362,8 @@ document.addEventListener('DOMContentLoaded', async function () {
           if (btnAddTake) btnAddTake.style.display = 'inline-flex';
           if (btnStartRecord) btnStartRecord.style.display = 'inline-flex';
           if (recorderStatusText) {
-            recorderStatusText.textContent = `Bấm "+ Thêm bản ghi" hoặc "Bắt đầu ghi âm" để ghi Bản ghi ${total + 1}`;
+            const nextNum = isAppend ? (existingSubmittedTakesCount + total + 1) : (total + 1);
+            recorderStatusText.textContent = `Bấm "+ Thêm bản ghi" hoặc "Bắt đầu ghi âm" để ghi Bản ghi ${nextNum}`;
           }
         }
       }
@@ -1368,7 +1444,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     if (btnAddTake) {
       btnAddTake.addEventListener('click', () => {
-        if (recordedTakes.length >= 10) return;
+        if (recordedTakes.length >= getMaxTakesAllowed()) return;
         activeReplaceIndex = -1;
         if (btnCancelRecord) btnCancelRecord.style.display = 'none';
         if (btnStartRecord) {
@@ -1381,6 +1457,9 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     async function openSpeakingModal(assign, focusOpts = {}) {
       currentSpeakingAssign = assign;
+      speakingSubmitMode = 'replace';
+      existingSubmittedTakesCount = 0;
+      updateSpeakingModeBanner();
       speakingModalTitle.textContent = `🎙️ ${assign.title}`;
       speakingModalDesc.textContent = assign.description || 'Đọc to rõ ràng câu/đoạn tiếng Trung bên dưới và nộp bản ghi âm để cô giáo chấm điểm.';
       speakingModalAlert.className = 'alert';
@@ -1447,9 +1526,12 @@ document.addEventListener('DOMContentLoaded', async function () {
           ? window.CustomAssignmentShared.escapeHtml
           : (s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
         const scoreVal = (sub.score !== null && sub.score !== undefined) ? sub.score : 0;
+        const isLateRec = Boolean(sub.is_late || assign.userStatus === 'late');
+        const latePenaltyPct = Number(sub.late_penalty_percent || (isLateRec ? 50 : 0));
+        const hasRawRecScore = isGraded && isLateRec && sub.raw_score !== null && sub.raw_score !== undefined;
         const scoreBadge = isGraded
-          ? `<span class="badge-status badge-ongoing">🟢 Đã chấm: ${scoreVal}/100</span>`
-          : `<span class="badge-status badge-paused">🟡 Đã nộp (Chờ cô giáo chấm)</span>`;
+          ? `<span class="badge-status badge-ongoing">🟢 Đã chấm: ${scoreVal}/100</span>${isLateRec ? ` <span class="late-penalty-pill">⏰ Muộn (-${latePenaltyPct}%)</span>` : ''}`
+          : `<span class="badge-status badge-paused">🟡 Đã nộp (Chờ cô giáo chấm)</span>${isLateRec ? ` <span class="late-penalty-pill">⏰ Muộn (-${latePenaltyPct}%)</span>` : ''}`;
 
         const voiceListHtml = hasVoiceFeedback ? `
           <div class="mvf-student-list">
@@ -1475,6 +1557,7 @@ document.addEventListener('DOMContentLoaded', async function () {
               ${scoreBadge}
             </div>
           </div>
+          ${hasRawRecScore ? `<div class="late-score-breakdown" style="margin-bottom: 6px;">⏰ Điểm gốc cô chấm: <strong>${sub.raw_score}/100</strong> → Trừ ${latePenaltyPct}% nộp muộn → <strong>${scoreVal}/100</strong></div>` : ''}
           ${isGraded ? `<div style="font-size: 13px; color: #16a34a; font-weight: 700; margin-bottom: 6px;">⚡ Điểm thưởng đạt được: +${Math.round((scoreVal / 100) * (assign.reward_xp || 30))} XP</div>` : ''}
           <div id="dash-speaking-corr-filter-slot"></div>
 
@@ -1506,8 +1589,10 @@ document.addEventListener('DOMContentLoaded', async function () {
           </div>
 
           <div style="margin-top: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-            ${!isGraded ? `<button type="button" class="btn btn-outline btn-sm btn-toggle-rerecord" style="border-color: var(--warning); color: var(--warning);">🔄 Ghi âm nộp lại</button>` : ''}
+            <button type="button" class="btn btn-primary btn-sm btn-toggle-supplement" style="min-height: 44px;">➕ Nộp thêm bản ghi bù</button>
+            ${!isGraded ? `<button type="button" class="btn btn-outline btn-sm btn-toggle-rerecord" style="border-color: var(--warning); color: var(--warning); min-height: 44px;">🔄 Ghi âm nộp lại từ đầu</button>` : ''}
           </div>
+          ${isGraded ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">💡 Nếu phát hiện nộp thiếu câu/đoạn, bấm <strong>"Nộp thêm bản ghi bù"</strong> — các bản cũ vẫn được giữ nguyên và bài sẽ được chuyển để cô giáo nghe bổ sung.</div>` : ''}
         `;
 
         // Tải danh sách takes & nhật ký phần cô sửa từ database
@@ -1531,6 +1616,12 @@ document.addEventListener('DOMContentLoaded', async function () {
             let takes = rawTakes;
             if ((!takes || takes.length === 0) && sub.audio_url) {
               takes = [{ id: 'default', position: 1, storage_path: sub.audio_url, duration_seconds: 0 }];
+            }
+            existingSubmittedTakesCount = Array.isArray(takes) ? takes.length : 0;
+            const supBtnLoaded = speakingPrevSubmissionInfo.querySelector('.btn-toggle-supplement');
+            if (supBtnLoaded && existingSubmittedTakesCount >= 15) {
+              supBtnLoaded.disabled = true;
+              supBtnLoaded.textContent = 'Đã đạt tối đa 15 bản ghi';
             }
 
             // Đánh dấu phần nhận xét chung / điểm tổng nếu cô có sửa
@@ -1563,6 +1654,7 @@ document.addEventListener('DOMContentLoaded', async function () {
                   <div class="corr-speaking-take-card${hasTakeCorr ? ' corr-item-highlight' : ''}" data-corr-part="${escDash(t.id || '')}" data-has-correction="${hasTakeCorr ? '1' : '0'}" style="display: flex; flex-direction: column; gap: 6px; background: var(--bg-subtle); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
                     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                       <strong style="font-size: 13px;">🎙️ Bản ghi ${t.position || idx + 1}</strong>
+                      ${t.is_supplement ? '<span class="spk-supplement-pill">➕ Nộp bù</span>' : ''}
                       ${t.duration_seconds > 0 ? `<span style="font-size: 11px; color: var(--text-muted);">(${formatDuration(t.duration_seconds)})</span>` : ''}
                       ${hasTakeCorr ? '<span class="corr-badge-pill">✏️ Cô đã sửa</span>' : ''}
                     </div>
@@ -1652,17 +1744,38 @@ document.addEventListener('DOMContentLoaded', async function () {
           });
         }
 
+        const btnToggleSup = speakingPrevSubmissionInfo.querySelector('.btn-toggle-supplement');
         const btnToggleRe = speakingPrevSubmissionInfo.querySelector('.btn-toggle-rerecord');
-        if (btnToggleRe) {
-          btnToggleRe.addEventListener('click', () => {
+        if (btnToggleSup) {
+          btnToggleSup.addEventListener('click', () => {
+            if (existingSubmittedTakesCount >= 15) {
+              speakingModalAlert.className = 'alert alert-warning show';
+              speakingModalAlert.textContent = 'Bài nộp này đã đạt tối đa 15 bản ghi âm.';
+              return;
+            }
+            speakingSubmitMode = 'append';
             if (speakingRecordWrapper) speakingRecordWrapper.style.display = 'block';
             if (btnSubmitSpeaking) btnSubmitSpeaking.style.display = 'inline-flex';
+            updateSpeakingModeBanner();
+            resetRecordingUi();
+            btnToggleSup.style.display = 'none';
+            if (btnToggleRe) btnToggleRe.style.display = 'none';
+            if (speakingRecordWrapper) speakingRecordWrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+        }
+        if (btnToggleRe) {
+          btnToggleRe.addEventListener('click', () => {
+            speakingSubmitMode = 'replace';
+            if (speakingRecordWrapper) speakingRecordWrapper.style.display = 'block';
+            if (btnSubmitSpeaking) btnSubmitSpeaking.style.display = 'inline-flex';
+            updateSpeakingModeBanner();
             resetRecordingUi();
             btnToggleRe.style.display = 'none';
+            if (btnToggleSup) btnToggleSup.style.display = 'none';
           });
         }
 
-        // Nếu đã nộp và chưa yêu cầu ghi lại -> Ẩn khung ghi âm đi để tránh nộp trùng
+        // Nếu đã nộp và chưa yêu cầu ghi lại / nộp bù -> Ẩn khung ghi âm đi để tránh nộp trùng
         if (speakingRecordWrapper) {
           speakingRecordWrapper.style.display = 'none';
         }
@@ -1672,8 +1785,13 @@ document.addEventListener('DOMContentLoaded', async function () {
 
       } else {
         speakingPrevSubmissionInfo.style.display = 'none';
+        if (assign.isPastDue) {
+          speakingModalAlert.className = 'alert alert-warning show';
+          speakingModalAlert.textContent = '⏰ Bài tập đã quá hạn — bạn vẫn có thể ghi âm nộp bù, nhưng điểm cô chấm sẽ bị trừ 50%.';
+        }
         if (speakingRecordWrapper) speakingRecordWrapper.style.display = 'block';
         if (btnSubmitSpeaking) btnSubmitSpeaking.style.display = 'inline-flex';
+        updateSpeakingModeBanner();
         resetRecordingUi();
       }
 
@@ -1883,22 +2001,28 @@ document.addEventListener('DOMContentLoaded', async function () {
             }
           }
 
-          // 2. Gửi danh sách tất cả các bản ghi vào database
-          btnSubmitSpeaking.textContent = '⏳ Đang lưu bài nộp và nhận XP...';
-          speakingModalAlert.textContent = 'Đang hoàn tất nộp bài và cập nhật điểm thưởng...';
+          // 2. Gửi danh sách tất cả các bản ghi vào database (nộp mới/thay thế hoặc nộp bù append)
+          const isAppendSubmit = (speakingSubmitMode === 'append');
+          btnSubmitSpeaking.textContent = isAppendSubmit ? '⏳ Đang gửi bản ghi bù...' : '⏳ Đang lưu bài nộp và nhận XP...';
+          speakingModalAlert.textContent = isAppendSubmit
+            ? 'Đang thêm bản ghi bù vào bài nộp của bạn...'
+            : 'Đang hoàn tất nộp bài và cập nhật điểm thưởng...';
 
           const primaryPath = (uploadedTakes[0] && uploadedTakes[0].storage_path) ? uploadedTakes[0].storage_path : '';
           const res = await window.Student.submitSpeakingAssignment(
             currentSpeakingAssign.id,
             primaryPath,
-            uploadedTakes
+            uploadedTakes,
+            { mode: isAppendSubmit ? 'append' : 'replace' }
           );
 
           const xpBonusText = res.xp_awarded > 0 ? ` Bạn đã được thưởng +${res.xp_awarded} XP!` : '';
           speakingModalAlert.className = 'alert alert-success show';
-          speakingModalAlert.textContent = '🎉 ' + (res.message || 'Đã nộp bài ghi âm thành công!') + xpBonusText;
+          speakingModalAlert.textContent = '🎉 ' + (res.message || (isAppendSubmit ? 'Đã nộp thêm bản ghi bù thành công!' : 'Đã nộp bài ghi âm thành công!')) + xpBonusText;
 
-          btnSubmitSpeaking.textContent = '✅ Đã nộp thành công';
+          btnSubmitSpeaking.textContent = isAppendSubmit ? '✅ Đã gửi bản ghi bù' : '✅ Đã nộp thành công';
+          speakingSubmitMode = 'replace';
+          updateSpeakingModeBanner();
 
           // Dọn dẹp bộ nhớ tạm
           recordedTakes.forEach(t => {

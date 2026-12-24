@@ -2505,8 +2505,11 @@ window.AdminCustomAssignment = (function () {
                       else if (st.status === 'failed_attempt') badge = '<span class="badge-status" style="background: rgba(251,191,36,0.18); color: var(--warning);">🟠 Chưa đạt ngưỡng</span>';
 
                       const hasValidPct = st.best_score_percent !== null && st.best_score_percent !== undefined && Number.isFinite(Number(st.best_score_percent));
+                      const lateCellHtml = st.best_is_late
+                        ? `<div><span class="late-penalty-pill">⏰ Muộn (-${Number(st.best_late_penalty_percent || 50)}%${st.best_raw_score_percent != null ? ` · gốc ${st.best_raw_score_percent}%` : ''})</span></div>`
+                        : '';
                       const scoreCell = attemptsUsed > 0 && hasValidPct
-                        ? `<strong>${Number(st.best_score_percent)}/100</strong> <span style="font-size: 11.5px; color: var(--text-muted);">(${st.best_total_score ?? 0}/${st.best_max_score ?? 0}đ)</span>`
+                        ? `<strong>${Number(st.best_score_percent)}/100</strong> <span style="font-size: 11.5px; color: var(--text-muted);">(${st.best_total_score ?? 0}/${st.best_max_score ?? 0}đ)</span>${lateCellHtml}`
                         : (attemptsUsed > 0 ? '<span style="color: var(--danger);">Dữ liệu lỗi</span>' : '<span style="color: var(--text-muted);">—</span>');
 
                       let submittedTime = '—';
@@ -2667,11 +2670,12 @@ window.AdminCustomAssignment = (function () {
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               ${attempts.length > 1 ? `
                 <select id="ca-teacher-attempt-switch" class="form-control" style="width: auto; height: 36px; font-size: 13px;">
-                  ${attempts.map(a => `<option value="${shared.escapeHtml(a.id)}" ${a.id === att.id ? 'selected' : ''}>Lần ${a.attempt_number ?? '?'}: ${a.score_percent ?? 0}/100${a.needs_manual_grading ? ' (Chờ chấm)' : ''}</option>`).join('')}
+                  ${attempts.map(a => `<option value="${shared.escapeHtml(a.id)}" ${a.id === att.id ? 'selected' : ''}>Lần ${a.attempt_number ?? '?'}: ${a.score_percent ?? 0}/100${a.is_late ? ' (Muộn -50%)' : ''}${a.needs_manual_grading ? ' (Chờ chấm)' : ''}</option>`).join('')}
                 </select>
               ` : ''}
               <div style="padding: 6px 12px; border-radius: 8px; background: var(--bg-subtle); font-weight: 800; font-size: 15px;">
                 Tổng: <span style="color: var(--primary);">${att.score_percent ?? 0}/100</span> (${att.total_score ?? 0}/${att.max_score ?? 0}đ)
+                ${att.is_late ? `<div style="font-size: 11.5px; font-weight: 700; color: var(--warning); margin-top: 2px;">⏰ Nộp muộn (-${att.late_penalty_percent || 50}%${att.raw_score_percent != null ? ` · điểm gốc ${att.raw_score_percent}% / ${att.raw_total_score ?? 0}đ` : ''})</div>` : ''}
               </div>
             </div>
           </div>

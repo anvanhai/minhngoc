@@ -70,6 +70,7 @@ window.StudentCustomAssignment = (function () {
     initialDraft = {},
     initialDictationPlayCounts = {},
     initialRemainingSeconds = null,
+    isLateAttempt = false,
     onExit = null,
     onCompleted = null
   }) {
@@ -226,6 +227,12 @@ window.StudentCustomAssignment = (function () {
               ${onExit ? `<button type="button" class="btn btn-outline btn-sm ca-btn-exit-player" style="font-size: 12px;">Thoát</button>` : ''}
             </div>
           </div>
+
+          ${(mode === 'live' && isLateAttempt) ? `
+            <div class="late-makeup-banner" role="status">
+              ⏰ <strong>Đang làm bù quá hạn:</strong> Tổng điểm của lượt làm này sẽ bị <strong>trừ 50%</strong> so với điểm đạt được.
+            </div>
+          ` : ''}
 
           <!-- Thanh tiến độ & bản đồ câu -->
           <div style="margin-bottom: 12px;">
@@ -2035,11 +2042,20 @@ window.StudentCustomAssignment = (function () {
       ? Number(resultData.corrections_count || correctedItems.length || 0)
       : 0;
 
+    const isLateAtt = Boolean(att.is_late);
+    const latePenaltyPct = Number(att.late_penalty_percent || (isLateAtt ? 50 : 0));
+    const hasRawScore = isLateAtt && att.raw_score_percent !== null && att.raw_score_percent !== undefined;
+
     let heroIcon = '🎉';
     let heroTitle = att.is_passed ? 'Chúc mừng! Bạn đã đạt bài tập' : 'Đã nộp bài tập';
     if (att.needs_manual_grading) {
       heroIcon = '⏳';
-      heroTitle = 'Đã nộp bài — đang chờ cô giáo chấm câu tự luận';
+      heroTitle = isLateAtt
+        ? 'Đã nộp bù quá hạn — đang chờ cô giáo chấm câu tự luận'
+        : 'Đã nộp bài — đang chờ cô giáo chấm câu tự luận';
+    } else if (isLateAtt && !att.is_passed) {
+      heroIcon = '⏰';
+      heroTitle = 'Đã nộp bù bài quá hạn (bị trừ 50% điểm)';
     } else if (!att.is_passed) {
       heroIcon = '💪';
       heroTitle = `Chưa đạt ngưỡng ${resultData.pass_score_percent || 60}% — Cố gắng thêm nhé!`;
@@ -2050,11 +2066,17 @@ window.StudentCustomAssignment = (function () {
         <div class="ca-result-hero">
           <div style="font-size: 38px; line-height: 1.1; margin-bottom: 6px;">${heroIcon}</div>
           <h3 style="margin: 0 0 6px 0; font-size: 18px; color: var(--text-main);">${shared.escapeHtml(heroTitle)}</h3>
+          ${isLateAtt ? `
+            <div style="margin-bottom: 6px;">
+              <span class="late-penalty-pill">⏰ Nộp muộn (-${latePenaltyPct}% điểm)</span>
+            </div>
+          ` : ''}
           <div style="font-size: 32px; font-weight: 900; color: ${att.is_passed ? 'var(--success)' : 'var(--primary)'};">
             ${att.score_percent ?? 0}%
           </div>
           <div style="font-size: 13.5px; color: var(--text-muted); margin-top: 4px;">
             Điểm số: <strong>${att.total_score ?? 0} / ${att.max_score ?? 0}</strong> · Đúng hoàn toàn <strong>${correctCnt}/${items.length}</strong> câu
+            ${hasRawScore ? `<br><span class="late-score-breakdown">Điểm gốc trước khi trừ: <strong>${att.raw_score_percent}%</strong> (${att.raw_total_score ?? 0}/${att.max_score ?? 0}đ) → Trừ ${latePenaltyPct}% nộp muộn → <strong>${att.score_percent ?? 0}%</strong></span>` : ''}
             ${resultData.xp_awarded > 0 ? `<br><span style="color: var(--accent-gold); font-weight: 800;">⚡ Nhận thưởng +${resultData.xp_awarded} XP</span>` : ''}
           </div>
           ${resultData.reveal_notice ? `
@@ -2078,7 +2100,7 @@ window.StudentCustomAssignment = (function () {
           ` : ''}
           ${(!isPreview && resultData.can_retry && onRetry) ? `
             <button type="button" id="btn-ca-retry-real" class="btn btn-primary" style="flex: 1; min-width: 150px;">
-              🔄 Làm lại (${resultData.attempts_remaining !== null ? 'còn ' + resultData.attempts_remaining + ' lượt' : 'không giới hạn'})
+              🔄 ${resultData.is_past_due ? 'Làm bù lại (-50% điểm)' : 'Làm lại'} (${resultData.attempts_remaining !== null ? 'còn ' + resultData.attempts_remaining + ' lượt' : 'không giới hạn'})
             </button>
           ` : ''}
         </div>
@@ -2481,11 +2503,19 @@ window.StudentCustomAssignment = (function () {
     if (titleEl) titleEl.textContent = `🧩 ${a.title || 'Bài tập tự soạn'}`;
     if (subEl) subEl.textContent = a.description || 'Hoàn thành các câu hỏi bên dưới trước hạn chót.';
 
-    // Nếu đang có lượt làm dở (còn hạn) -> tự động khôi phục ngay hoặc hiện nút tiếp tục rõ ràng!
-    const hasDraftInProgress = Boolean(active && session.questions && session.questions.length > 0 && !a.is_past_due);
+    // Nếu đang có lượt làm dở (kể cả đang làm bù quá hạn) -> cho phép tiếp tục
+    const hasDraftInProgress = Boolean(active && session.questions && session.questions.length > 0);
+    const isPastDue = Boolean(a.is_past_due);
+    const latePenaltyPct = Number(a.late_penalty_percent || (isPastDue ? 50 : 0));
 
     const maxAttText = session.max_attempts ? `${session.attempts_used} / ${session.max_attempts} lượt` : `${session.attempts_used} lượt (không giới hạn)`;
     const timeText = cfg.time_limit_minutes ? `${cfg.time_limit_minutes} phút` : 'Không giới hạn';
+
+    const startBtnLabel = hasDraftInProgress
+      ? (isPastDue ? `⏩ Tiếp tục làm bù Lần ${active.attempt_number} (-${latePenaltyPct}% điểm)` : `⏩ Tiếp tục làm Lần ${active.attempt_number}`)
+      : (isPastDue
+        ? `▶️ ${session.attempts_used > 0 ? 'Làm bù lượt mới' : 'Bắt đầu làm bù quá hạn'} (-${latePenaltyPct}% điểm)`
+        : `▶️ ${session.attempts_used > 0 ? 'Làm lại lượt mới' : 'Bắt đầu làm bài'}`);
 
     bodyEl.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 14px;">
@@ -2497,14 +2527,21 @@ window.StudentCustomAssignment = (function () {
         </div>
 
         <div style="font-size: 13px; color: var(--text-muted); padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-color);">
-          ⏰ Hạn chót: <strong style="color: ${a.is_past_due ? 'var(--danger)' : 'var(--text-main)'};">${formatVnTime(a.due_date)}${a.is_past_due ? ' (Đã hết hạn)' : ''}</strong>
+          ⏰ Hạn chót: <strong style="color: ${isPastDue ? 'var(--danger)' : 'var(--text-main)'};">${formatVnTime(a.due_date)}${isPastDue ? ' (Đã quá hạn)' : ''}</strong>
           ${a.lesson_label ? ` · 📖 ${shared.escapeHtml(a.lesson_label)}` : ''}
         </div>
+
+        ${isPastDue ? `
+          <div class="late-makeup-banner" role="note">
+            ⏰ <strong>Bài tập đã quá hạn nộp:</strong> Bạn vẫn có thể làm bài bù, nhưng tổng điểm của lượt nộp muộn sẽ bị <strong>trừ ${latePenaltyPct}%</strong> (bài đã đạt đúng hạn trước đó không bị ảnh hưởng).
+          </div>
+        ` : ''}
 
         ${session.best_attempt ? `
           <div style="padding: 12px 14px; border-radius: var(--radius-sm); background: ${session.best_attempt.is_passed ? 'var(--success-bg)' : 'var(--warning-bg)'}; border: 1px solid ${session.best_attempt.is_passed ? 'var(--success-border)' : 'var(--warning-border)'}; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div>
               <strong>🏆 Thành tích tốt nhất: ${session.best_attempt.score_percent}/100</strong> (${session.best_attempt.total_score}/${session.best_attempt.max_score}đ)
+              ${session.best_attempt.is_late ? ` <span class="late-penalty-pill">⏰ Muộn (-${session.best_attempt.late_penalty_percent || 50}%${session.best_attempt.raw_score_percent != null ? ` · gốc ${session.best_attempt.raw_score_percent}%` : ''})</span>` : ''}
             </div>
             <button type="button" class="btn btn-outline btn-sm ca-btn-view-past" data-att-id="${shared.escapeHtml(session.best_attempt.id)}">🔍 Xem kết quả chi tiết</button>
           </div>
@@ -2521,11 +2558,11 @@ window.StudentCustomAssignment = (function () {
         <div>
           ${session.can_start ? `
             <button type="button" id="btn-ca-start-or-resume" class="btn btn-primary btn-block" style="min-height: 46px; font-size: 15px;">
-              ${hasDraftInProgress ? `⏩ Tiếp tục làm Lần ${active.attempt_number}` : `▶️ ${session.attempts_used > 0 ? 'Làm lại lượt mới' : 'Bắt đầu làm bài'}`}
+              ${startBtnLabel}
             </button>
           ` : `
             <div style="padding: 12px; border-radius: var(--radius-sm); background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger); font-size: 13.5px; text-align: center; font-weight: 600;">
-              ${a.is_past_due ? '🔴 Bài tập đã quá hạn nộp, không thể bắt đầu hoặc nộp thêm lượt mới.' : '⛔ Bạn đã dùng hết số lượt làm bài cho phép.'}
+              ⛔ Bạn đã dùng hết số lượt làm bài cho phép.
             </div>
           `}
         </div>
@@ -2538,6 +2575,7 @@ window.StudentCustomAssignment = (function () {
                 <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-card); font-size: 13px; flex-wrap: wrap; gap: 8px;">
                   <div>
                     <strong>Lần ${p.attempt_number}</strong> · ${p.score_percent}/100 (${p.total_score}/${p.max_score}đ)
+                    ${p.is_late ? ` · <span class="late-penalty-pill">⏰ Muộn (-${p.late_penalty_percent || 50}%${p.raw_score_percent != null ? `, gốc ${p.raw_score_percent}%` : ''})</span>` : ''}
                     ${p.needs_manual_grading ? ' · <span style="color: var(--warning);">Chờ chấm câu dịch</span>' : (p.is_passed ? ' · <span style="color: var(--success);">Đạt</span>' : '')}
                   </div>
                   <button type="button" class="btn btn-outline btn-sm ca-btn-view-past" data-att-id="${shared.escapeHtml(p.id)}" style="font-size: 12px;">Xem chi tiết</button>
@@ -2569,6 +2607,7 @@ window.StudentCustomAssignment = (function () {
             initialDraft: att.draft_answers || {},
             initialDictationPlayCounts: att.dictation_play_counts || {},
             initialRemainingSeconds: att.remaining_seconds,
+            isLateAttempt: Boolean(att.is_late || (startedSession.assignment && startedSession.assignment.is_past_due)),
             onCompleted: () => {
               if (typeof modalSession.onSubmittedCallback === 'function') {
                 modalSession.onSubmittedCallback();
@@ -2589,7 +2628,7 @@ window.StudentCustomAssignment = (function () {
               : 'Không thể bắt đầu lượt làm bài.';
           }
           startBtn.disabled = false;
-          startBtn.textContent = hasDraftInProgress ? `⏩ Tiếp tục làm Lần ${active.attempt_number}` : '▶️ Bắt đầu làm bài';
+          startBtn.textContent = startBtnLabel;
         }
       });
     }

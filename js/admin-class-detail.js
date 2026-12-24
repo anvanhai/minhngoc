@@ -1839,33 +1839,40 @@ document.addEventListener('DOMContentLoaded', async function () {
 
                     // 1. Trạng thái nộp bài
                     let statusHtml = '<span class="badge-status badge-paused" style="background: rgba(148, 163, 184, 0.2); color: var(--text-muted);">⚪ Chưa nộp</span>';
+                    const isLateSubRow = Boolean(s && (s.is_late || s.status === 'late'));
+                    const lateRowPill = isLateSubRow
+                      ? ` <span class="late-penalty-pill" style="margin-top: 4px;">⏰ Muộn (-${Number(s.late_penalty_percent || 50)}%)</span>`
+                      : '';
                     if (s) {
                       if (s.status === 'graded') {
-                        statusHtml = '<span class="badge-status badge-ongoing">🟢 Đã chấm</span>';
+                        statusHtml = `<span class="badge-status badge-ongoing">🟢 Đã chấm</span>${lateRowPill}`;
                       } else if (s.status === 'late') {
-                        statusHtml = '<span class="badge-status badge-paused" style="background: rgba(234, 179, 8, 0.2); color: #ca8a04;">🟡 Nộp muộn</span>';
+                        statusHtml = '<span class="badge-status badge-paused" style="background: rgba(234, 179, 8, 0.2); color: #ca8a04;">⏰ Nộp muộn (-50%)</span>';
                       } else {
-                        statusHtml = '<span class="badge-status" style="background: rgba(56, 189, 248, 0.2); color: #0284c7;">🔵 Chờ chấm</span>';
+                        statusHtml = `<span class="badge-status" style="background: rgba(56, 189, 248, 0.2); color: #0284c7;">🔵 Chờ chấm</span>${lateRowPill}`;
                       }
                     }
 
                     // 2. Điểm số
+                    const hasRawSubScore = Boolean(s && isLateSubRow && s.raw_score !== null && s.raw_score !== undefined);
                     const scoreHtml = (s && s.score !== null && s.score !== undefined)
-                      ? `<strong style="font-size: 15px; color: #16a34a;">${s.score}</strong><span style="font-size: 12px; color: var(--text-muted);">/100</span>`
+                      ? `<strong style="font-size: 15px; color: #16a34a;">${s.score}</strong><span style="font-size: 12px; color: var(--text-muted);">/100</span>${hasRawSubScore ? `<div style="font-size: 11px; color: var(--warning); font-weight: 600;">Gốc ${s.raw_score} (-50%)</div>` : ''}`
                       : '<span style="color: var(--text-muted);">-</span>';
 
                     // 3. Nội dung nộp
                     let contentHtml = '<span style="color: var(--text-muted); font-size: 12px; font-style: italic;">Chưa nộp bài</span>';
                     if (s) {
                       if (s.recordings && Array.isArray(s.recordings) && s.recordings.length > 0) {
+                        const supCnt = s.recordings.filter(t => t && t.is_supplement).length;
                         contentHtml = `
                           <div style="display: flex; flex-direction: column; gap: 6px;">
-                            <div style="font-size: 12px; font-weight: 700; color: var(--primary); display: flex; align-items: center; gap: 4px;">
-                              🎙️ ${s.recordings.length} bản ghi âm:
+                            <div style="font-size: 12px; font-weight: 700; color: var(--primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                              <span>🎙️ ${s.recordings.length} bản ghi âm:</span>
+                              ${supCnt > 0 ? `<span class="spk-supplement-pill">➕ ${supCnt} bù</span>` : ''}
                             </div>
                             <div style="display: flex; flex-direction: column; gap: 6px;">
                               ${s.recordings.map((take, tIdx) => `
-                                <div class="rec-player-slot" data-rp-key="class_sub:take:${assignId}:${stId}:${take.id || tIdx}" data-url="${take.storage_path}" data-mime="${take.mime_type || ''}" data-dur="${take.duration_seconds || 0}" data-title="Bản ${take.position || tIdx + 1}"></div>
+                                <div class="rec-player-slot" data-rp-key="class_sub:take:${assignId}:${stId}:${take.id || tIdx}" data-url="${take.storage_path}" data-mime="${take.mime_type || ''}" data-dur="${take.duration_seconds || 0}" data-title="Bản ${take.position || tIdx + 1}${take.is_supplement ? ' (Nộp bù)' : ''}"></div>
                               `).join('')}
                             </div>
                           </div>

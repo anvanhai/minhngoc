@@ -11174,3 +11174,142 @@ body.stu-modal-open {
     min-height: 44px;
   }
 }
+
+/* =============================================================================
+   NỘP BÀI GHI ÂM BÙ (APPEND) & LÀM BÀI QUÁ HẠN BÙ (-50% ĐIỂM)
+   ============================================================================= */
+.late-makeup-banner {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(217, 119, 6, 0.14);
+  border: 1.5px solid rgba(217, 119, 6, 0.48);
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+[data-theme="dark"] .late-makeup-banner {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fde68a;
+}
+
+.late-penalty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(217, 119, 6, 0.16);
+  color: #92400e;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .late-penalty-pill {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.late-score-breakdown {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgba(217, 119, 6, 0.12);
+  color: #92400e;
+  border: 1px dashed rgba(217, 119, 6, 0.45);
+}
+
+[data-theme="dark"] .late-score-breakdown {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.late-grade-preview {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: rgba(217, 119, 6, 0.14);
+  color: #92400e;
+  border: 1px solid rgba(217, 119, 6, 0.42);
+}
+
+[data-theme="dark"] .late-grade-preview {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.48);
+}
+
+.spk-supplement-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(37, 99, 235, 0.12);
+  border: 1.5px solid rgba(37, 99, 235, 0.42);
+  color: #1e3a8a;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+[data-theme="dark"] .spk-supplement-banner {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(96, 165, 250, 0.5);
+  color: #dbeafe;
+}
+
+.spk-supplement-banner-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.spk-supplement-banner .btn {
+  min-height: 44px;
+}
+
+.spk-supplement-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(37, 99, 235, 0.14);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.4);
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .spk-supplement-pill {
+  background: rgba(59, 130, 246, 0.22);
+  color: #bfdbfe;
+  border-color: rgba(96, 165, 250, 0.5);
+}
+
+@media (max-width: 480px) {
+  .spk-supplement-banner .btn,
+  .btn-toggle-supplement,
+  .btn-toggle-supplement-lesson,
+  .btn-toggle-rerecord,
+  .btn-toggle-rerecord-lesson {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+}

@@ -1683,8 +1683,8 @@ window.Admin = (function () {
         .eq('assignment_id', assignmentId),
       db.from('recording_submissions')
         .select(`
-          id, student_id, assignment_id, status, score, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at,
-          recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds, teacher_note),
+          id, student_id, assignment_id, status, score, raw_score, is_late, late_penalty_percent, supplement_count, last_supplement_at, teacher_comment, teacher_audio_url, teacher_audio_mime, teacher_audio_duration, audio_url, created_at,
+          recordings:submission_recordings(id, position, storage_path, mime_type, duration_seconds, teacher_note, is_supplement, supplement_added_at),
           feedback_audios:recording_feedback_audios(id, position, storage_path, mime_type, duration_seconds, label)
         `)
         .eq('assignment_id', assignmentId)
@@ -1697,7 +1697,7 @@ window.Admin = (function () {
       const recErrCode = String(recsRes.error.code || '');
       const recErrMsg = String(recsRes.error.message || '');
       const missingFeedbackTbl = recErrCode === 'PGRST200' || recErrMsg.includes('recording_feedback_audios');
-      const missingTakeNote = recErrCode === '42703' || recErrMsg.includes('teacher_note');
+      const missingTakeNote = recErrCode === '42703' || recErrMsg.includes('teacher_note') || recErrMsg.includes('is_supplement') || recErrMsg.includes('raw_score') || recErrMsg.includes('supplement_count');
       if (missingFeedbackTbl || missingTakeNote) {
         const takeCols = missingTakeNote
           ? 'id, position, storage_path, mime_type, duration_seconds'
@@ -1743,6 +1743,11 @@ window.Admin = (function () {
           finalSub.recording_id = recSub.id;
           finalSub.status = (recSub.status === 'graded') ? 'graded' : (finalSub.status || recSub.status || 'submitted');
           finalSub.score = (recSub.score !== null && recSub.score !== undefined) ? recSub.score : finalSub.score;
+          finalSub.raw_score = (recSub.raw_score !== null && recSub.raw_score !== undefined) ? recSub.raw_score : finalSub.raw_score;
+          finalSub.is_late = Boolean(finalSub.is_late || recSub.is_late || finalSub.status === 'late');
+          finalSub.late_penalty_percent = Number(recSub.late_penalty_percent || finalSub.late_penalty_percent || (finalSub.is_late ? 50 : 0));
+          finalSub.supplement_count = Number(recSub.supplement_count || 0);
+          finalSub.last_supplement_at = recSub.last_supplement_at || null;
           finalSub.teacher_comment = recSub.teacher_comment || finalSub.teacher_comment || null;
           finalSub.teacher_audio_url = recSub.teacher_audio_url || finalSub.teacher_audio_url || null;
           finalSub.teacher_audio_mime = recSub.teacher_audio_mime || finalSub.teacher_audio_mime || 'audio/webm';
@@ -1795,9 +1800,11 @@ window.Admin = (function () {
   async function getRecordingsForGrading({ classId = 'all', status = 'all' } = {}) {
     const db = getDb();
     if (!db) return [];
-    const buildQuery = (includeTakeNote, includeFeedbackAudios) => {
+    const buildQuery = (includeTakeNote, includeFeedbackAudios, includeSupplementCols) => {
       const recCols = includeTakeNote
-        ? 'id, position, storage_path, mime_type, duration_seconds, teacher_note'
+        ? (includeSupplementCols
+          ? 'id, position, storage_path, mime_type, duration_seconds, teacher_note, is_supplement, supplement_added_at'
+          : 'id, position, storage_path, mime_type, duration_seconds, teacher_note')
         : 'id, position, storage_path, mime_type, duration_seconds';
       const fbPart = includeFeedbackAudios
         ? ',\n          feedback_audios:recording_feedback_audios(id, position, storage_path, mime_type, duration_seconds, label)'
@@ -1810,25 +1817,26 @@ window.Admin = (function () {
           student:profiles!recording_submissions_student_id_fkey(id, display_name, username, avatar_url),
           class:classes(id, name, level),
           lesson:lessons(id, order_index, title_zh, title_vi),
-          assignment:assignments(id, title, reward_xp)
+          assignment:assignments(id, title, reward_xp, due_date)
         `);
       if (classId && classId !== 'all') q = q.eq('class_id', classId);
       if (status && status !== 'all') q = q.eq('status', status);
       return q.order('created_at', { ascending: false });
     };
 
-    let { data, error } = await buildQuery(true, true);
+    let { data, error } = await buildQuery(true, true, true);
     if (error) {
       const code = String(error.code || '');
       const msg = String(error.message || '');
       const missingFeedbackTbl = code === 'PGRST200' || msg.includes('recording_feedback_audios');
+      const missingSupplement = code === '42703' || msg.includes('is_supplement');
       const missingTakeNote = code === '42703' || msg.includes('teacher_note');
-      if (missingFeedbackTbl || missingTakeNote) {
-        const fb = await buildQuery(!missingTakeNote, !missingFeedbackTbl);
+      if (missingFeedbackTbl || missingTakeNote || missingSupplement) {
+        const fb = await buildQuery(!missingTakeNote, !missingFeedbackTbl, false);
         data = fb.data;
         error = fb.error;
         if (error) {
-          const minFb = await buildQuery(false, false);
+          const minFb = await buildQuery(false, false, false);
           data = minFb.data;
           error = minFb.error;
         }
